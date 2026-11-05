@@ -279,6 +279,27 @@ suggests artists and albums that would fit the mix's or station's criteria but a
   up in the library (after Kodi's library scan) is marked so. With everything kept, the screen needs no key to keep
   one.
 - Cover art from the Cover Art Archive, shown, not stored in the add-on.
+- The look (the listener's wish, 2026-11-05): modern and engaging, like a news feed or a well-made blog.
+
+Prototype, 2026-11-05, on `feature/playback-screen` (`playback_screen.py`, run by the service's tick): a feed down
+the right side of the full-screen music screen, below the skin's clock. One story in front in a large card (a
+picture, a kicker in the skin's highlight colour, a headline, a few lines, when), the two shown before it as small
+cards below; a new song brings "Now playing" to the front, then the stories rotate every 45 s. Stories so far: now
+playing, the station ("On air": its name, intent and picked song) or the mix (its name, intent and facts), the
+latest on the station or mix, up next. Only while a station or a mix plays, and only on that screen.
+Tested in Kodi with Arctic Fuse 3: the feed shows, rotates, leaves with the screen and comes back with it, and goes
+when the service stops; keys work as always. Learned on the way:
+
+- The controls are laid onto Kodi's window (`Window(12006).addControls`), not a dialog, so they take no keys.
+- Kodi removes such controls only through the Window object that added them; removed through another one, they
+  stayed on the screen. And they outlive the service that added them: the service removes them when it stops, but
+  if it is killed they stay until Kodi restarts.
+- `ControlImage` takes no `colorDiffuse=None` ("argument 7 must be str").
+- Fonts are the skin's (font10 to font45); how many characters fit a line differs between skins (TITLE_CHARS,
+  BODY_CHARS are measured on Arctic Fuse), and a text box doesn't clip: a longer text runs over the next one.
+
+Next: the window properties for skins, the context and suggestions from Claude, a setting to turn it off, and how it
+looks in Estuary.
 
 ### Housekeeping
 
