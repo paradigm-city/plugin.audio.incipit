@@ -24,6 +24,7 @@ class PlaybackScreenTest(SourceTestCase):
                                  "MusicPlayer.Cover": "D:\\music\\Artist 1\\Album\\folder.jpg",
                                  "MusicPlayer.offset(1).Title": "Song 2", "MusicPlayer.offset(1).Artist": "Artist 2"})
         self.screen = playback_screen.PlaybackScreen(service.load_plugin_module)
+        playback_screen.RATINGS.clear()
 
     def start_station(self):
         self.run_plugin(action="radio_on")
@@ -59,6 +60,24 @@ class PlaybackScreenTest(SourceTestCase):
         x, _y, width, _height = self.controls()[0].rect
         self.assertEqual(x + width, 1920 - playback_screen.MARGIN)
 
+    def kickers(self):
+        return [text for text in self.texts() if text.startswith("[B]")]
+
+    def rate(self, path, **values):
+        """Character's rating of the song's album, as a check would have stored it."""
+        unit = main.mix_assist_library.resolve([path], main.execute_jsonrpc, {})[0]
+        store = main.mix_assist_cache.RatingCache(main.mix_assist_cache_path())
+        rating = dict(dict.fromkeys(main.mix_assist_dimensions.SCALE_KEYS, 5.0), sounding_year=1985.0,
+                      description="Rated by test")
+        rating.update(values)
+        store.put(unit["key"], rating, "test", "test")
+        store.close()
+
+    def add_check(self, **event):
+        state = main.get_radio_state()
+        state["events"] = state.get("events", []) + [dict(event, ts=int(self.clock.now))]
+        main.save_radio_state(state)
+
     def test_the_stories_rotate_and_go_down_the_feed(self):
         self.start_station()
         kodi.window_id = VIS
@@ -68,25 +87,50 @@ class PlaybackScreenTest(SourceTestCase):
         self.assertEqual(self.controls(), first)  # not yet
         self.tick(2)
         texts = self.texts()
-        self.assertEqual(texts[0], "[B]ON AIR[/B]")
+        self.assertEqual(texts[0], "[B]WHY THIS SONG[/B]")
         self.assertIn("Song 1", texts[-1:])  # now a small card below
         self.assertFalse(any(control in self.controls() for control in first))
+        self.tick(playback_screen.ROTATE_SECONDS)
+        self.assertEqual(self.kickers(), ["[B]ON AIR[/B]", "[B]WHY THIS SONG[/B]", "[B]NOW PLAYING[/B]"])
         for _ in range(4):
             self.tick(playback_screen.ROTATE_SECONDS)
-        kickers = [text for text in self.texts() if text.startswith("[B]")]
-        self.assertEqual(len(kickers), 1 + playback_screen.EARLIER)
+        self.assertEqual(len(self.kickers()), 1 + playback_screen.EARLIER)
 
-    def test_a_new_song_comes_to_the_front(self):
+    def test_a_new_song_brings_every_card_up_to_date(self):
         self.start_station()
         kodi.window_id = VIS
         self.tick()
         self.tick(playback_screen.ROTATE_SECONDS)
+        self.tick(playback_screen.ROTATE_SECONDS)  # On air in front, Why this song and Now playing below
+        self.rate(kodi.playlist[1][0], energy=9.0)
         kodi.go_to(1)
         kodi.info_labels["MusicPlayer.Title"] = "Song 2"
         self.tick()
         texts = self.texts()
         self.assertEqual(texts[:2], ["[B]NOW PLAYING[/B]", "Song 2"])
-        self.assertIn("[B]ON AIR[/B]", texts[3:])
+        self.assertEqual(self.kickers()[1:], ["[B]ON AIR[/B]", "[B]WHY THIS SONG[/B]"])
+        self.assertEqual(texts[-1], "Rated by test")  # the small card is the new song's, not the old one's
+
+    def test_why_this_song_from_the_checks(self):
+        self.start_station()
+        self.rate(kodi.player.file, energy=7.5, mood=2.5, production=9.0, sounding_year=1987.0)
+        self.add_check(kind="refill", profile=dict(energy=7.0, mood=3.0, production=4.0, sounding_year=1988,
+                                                   description="Dark, driving synth anthems"),
+                       removed=[{"track": "Suede - She", "reason": "Mid-90s guitar Britpop, wrong era"}])
+        stories = {item["kind"]: item for item in playback_screen.build_stories(main, self.clock.now)}
+        why = stories["judgement"]
+        self.assertEqual(why["title"], "Rated by test")
+        self.assertIn("Like the station: energy driving, mood brooding", why["body"])
+        self.assertIn("sounds like 1987", why["body"])
+        self.assertIn("Apart: production glossy, where the station is natural.", why["body"])
+        self.assertTrue(why["meta"].startswith("The picked song"))  # the station's first song
+        self.assertEqual(stories["sound"]["title"], "Dark, driving synth anthems")
+        self.assertEqual(stories["sound"]["body"],
+                         "energy driving · mood brooding · production natural · sounds like 1988")
+        turned = stories["turned_down"]
+        self.assertEqual((turned["title"], turned["body"]), ("Suede - She", "Mid-90s guitar Britpop, wrong era"))
+        self.assertEqual([item["kind"] for item in playback_screen.build_stories(main, self.clock.now)],
+                         [kind for kind in playback_screen.ORDER if kind in stories])
 
     def test_leaving_the_screen_takes_the_feed_away(self):
         self.start_station()
@@ -115,6 +159,9 @@ class PlaybackScreenTest(SourceTestCase):
         self.run_plugin(action="generate_current_mix")
         kodi.window_id = VIS
         self.tick()
+        self.tick(playback_screen.ROTATE_SECONDS)
+        self.assertEqual(self.texts()[:3],
+                         ["[B]WHY THIS SONG[/B]", "Not rated yet", "Character Balanced · Intent Mixed"])
         self.tick(playback_screen.ROTATE_SECONDS)
         texts = self.texts()
         self.assertEqual(texts[0], "[B]MIX[/B]")
