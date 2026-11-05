@@ -298,8 +298,18 @@ when the service stops; keys work as always. Learned on the way:
 - Fonts are the skin's (font10 to font45); how many characters fit a line differs between skins (TITLE_CHARS,
   BODY_CHARS are measured on Arctic Fuse), and a text box doesn't clip: a longer text runs over the next one.
 
-Next: the window properties for skins, the context and suggestions from Claude, a setting to turn it off, and how it
-looks in Estuary.
+The listener's look at it, 2026-11-05: the place (upper right), the dark, slightly transparent cards fit and keep
+clear of the skin's info and seek bar. Changed after it: the stories rotate every 20 s while testing (a setting
+later, I36's open pace); a new song brings every card up to date, the small ones too; and the checks' judgement is
+harvested (the listener's wish): "Why this song" (Character's description of the song's album or track, what it shares
+with the station's or mix's profile and where it lies apart, in the dimensions' words; whether it passed the
+station's checks, with Character's and Intent's settings), "The station's sound" or "The mix's sound" (the profile
+in words) and "Turned down" (a song the last check turned down, with Intent's or Character's reason). Intent keeps
+no verdict for a song that fits (only reasons for borderline and outliers), so "Why this song" can only say that it
+passed.
+
+Next: the window properties for skins, the context and suggestions from Claude, a setting to turn it off (and one
+for the pace), and how it looks in Estuary.
 
 ### Housekeeping
 
