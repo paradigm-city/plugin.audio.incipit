@@ -327,6 +327,33 @@ took out (the "Turned down" story goes). The concept:
   turn (dots). Open: where the suggestions go (they are music not in the library, not played, but meant to be heard
   later), and the pace of each window.
 
+The listener's answers (2026-11-06): the suggestions go in the window below, and into a Suggestions folder, which
+needs a workflow of its own (what gets there and how, how it is processed, how the listener edits it); pages turn
+every 15 s above and every 60 s below (settings later); the context notes are written when the screen is first
+shown for a station or mix, the cheaper way. Built the same day: the two windows, a page at a time with dots, fixed
+heights so the one below stays put, never both changing within 5 s; the window above starts again with each song;
+the window below shows Claude's notes (background, era, scene: one request per station or mix, in a thread of its
+own, kept in `playback_context.json`; a favourite station keeps its notes), the station's journey (picked song,
+drift) and its last refill (what was added), a mix's story. "Turned down" is gone.
+
+Suggestions workflow, a draft to settle with the listener:
+
+1. What gets there: Claude proposes artists and albums for a station or mix, "would fit" or "could fit", each with
+   why (perhaps in the same request as the context notes). Each is checked: not in Kodi's library (artist and album,
+   compared as the artist rule compares them), found in MusicBrainz (else dropped: nothing invented), not suggested
+   before (whatever became of it).
+2. Shown: one at a time among the pages below, with its cover from the Cover Art Archive. Every suggestion shown is
+   kept; one never shown is not.
+3. Kept: artist, album, year, the MusicBrainz ids, would or could fit, why, the station or mix it came from (name,
+   seed), when it was shown, and its state.
+4. Processed in a Suggestions folder: "New" (not looked at yet), "Wanted" (the listener's list), "In the library"
+   (found by Kodi's library scan later, with the date; a station can start from it), "Not for me" (kept so it
+   doesn't come again; hidden unless asked for). In the context menu: want it, not for me, play the station or mix
+   it came from, information (why, where from, the MusicBrainz page).
+5. Edited by the listener: their verdicts teach the next requests (what was wanted and what was not for them,
+   passed to Claude as examples), and a list of the wanted ones can be exported (a text file) for buying or
+   streaming elsewhere.
+
 ### Housekeeping
 
 #### I25 · GitHub Actions on Node.js 24
