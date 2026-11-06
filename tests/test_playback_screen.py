@@ -1,5 +1,9 @@
-"""The playback screen (I36, prototype): a feed of stories laid onto Kodi's full-screen music screen while a station
-or a mix plays."""
+"""The playback screen (I36, prototype): two windows laid onto Kodi's full-screen music screen while a station or a
+mix plays, "On air" above (what is played) and "Context" below (beyond it), each turning its pages in place."""
+
+import json
+import os
+from unittest import mock
 
 import fake_kodi
 from fake_kodi import kodi
@@ -7,8 +11,12 @@ from support import SourceTestCase, load_addon_module, main, service
 
 playback_screen = load_addon_module("playback_screen")
 VIS = playback_screen.VISUALISATION_WINDOW
+UPPER, LOWER = playback_screen.UPPER_SECONDS, playback_screen.LOWER_SECONDS
 
 SONGS = [f"D:\\music\\Artist {n}\\Album\\{n:02d} Song {n}.mp3" for n in range(1, 21)]
+NOTES = {"notes": [{"kind": "background", "headline": "Born in Basildon", "text": "Synth-pop from Essex."},
+                   {"kind": "era", "headline": "The mid-eighties", "text": "Cold war, warm synths."},
+                   {"kind": "scene", "headline": "Mute Records", "text": "Daniel Miller's label."}]}
 
 
 class PlaybackScreenTest(SourceTestCase):
@@ -23,8 +31,16 @@ class PlaybackScreenTest(SourceTestCase):
                                  "MusicPlayer.Album": "Album", "MusicPlayer.Year": "1977",
                                  "MusicPlayer.Cover": "D:\\music\\Artist 1\\Album\\folder.jpg",
                                  "MusicPlayer.offset(1).Title": "Song 2", "MusicPlayer.offset(1).Artist": "Artist 2"})
+        self.asked = []
+        patcher = mock.patch.object(main, "mix_assist_ask", lambda: self.fake_ask)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.screen = playback_screen.PlaybackScreen(service.load_plugin_module)
         playback_screen.RATINGS.clear()
+
+    def fake_ask(self, prompt, schema, message, **kwargs):
+        self.asked.append(message)
+        return NOTES
 
     def start_station(self):
         self.run_plugin(action="radio_on")
@@ -35,33 +51,27 @@ class PlaybackScreenTest(SourceTestCase):
     def tick(self, seconds=1):
         self.clock.advance(seconds)
         self.screen.tick()
+        thread = self.screen.context.thread
+        if thread:
+            thread.join(5)
 
-    def controls(self):
-        return kodi.window_controls.get(VIS, [])
+    def next_lower(self):
+        """On to the window below's next page: it may wait a few seconds for the one above (never both at once)."""
+        shown = self.screen.lower.shown_ts
+        self.tick(LOWER)
+        for _ in range(playback_screen.QUIET_SECONDS + 1):
+            if self.screen.lower.shown_ts != shown:
+                return
+            self.tick()
+        self.fail("the window below didn't turn")
 
-    def texts(self):
+    def window_texts(self, which):
+        controls = getattr(self.screen, which).controls
         return [control.args[0] if isinstance(control, fake_kodi.ControlLabel) else control.text
-                for control in self.controls() if not isinstance(control, fake_kodi.ControlImage)]
+                for control in controls if not isinstance(control, fake_kodi.ControlImage)]
 
-    def test_nothing_outside_the_full_screen_music_screen(self):
-        self.start_station()
-        self.tick()
-        self.assertEqual(self.controls(), [])
-
-    def test_a_station_gets_its_feed_starting_with_the_song(self):
-        self.start_station()
-        kodi.window_id = VIS
-        self.tick()
-        texts = self.texts()
-        self.assertEqual(texts[:3], ["[B]NOW PLAYING[/B]", "Song 1", "Artist 1"])
-        self.assertIn("Album · 1977", texts)
-        animated = [control for control in self.controls() if control.animations]
-        self.assertTrue(animated and all(control.visible for control in animated))  # the front card fades in
-        x, _y, width, _height = self.controls()[0].rect
-        self.assertEqual(x + width, 1920 - playback_screen.MARGIN)
-
-    def kickers(self):
-        return [text for text in self.texts() if text.startswith("[B]")]
+    def kicker(self, which):
+        return self.window_texts(which)[0]
 
     def rate(self, path, **values):
         """Character's rating of the song's album, as a check would have stored it."""
@@ -73,75 +83,125 @@ class PlaybackScreenTest(SourceTestCase):
         store.put(unit["key"], rating, "test", "test")
         store.close()
 
-    def add_check(self, **event):
+    def add_event(self, **event):
         state = main.get_radio_state()
         state["events"] = state.get("events", []) + [dict(event, ts=int(self.clock.now))]
         main.save_radio_state(state)
 
-    def test_the_stories_rotate_and_go_down_the_feed(self):
+    def test_nothing_outside_the_full_screen_music_screen(self):
         self.start_station()
-        kodi.window_id = VIS
         self.tick()
-        first = list(self.controls())
-        self.tick(playback_screen.ROTATE_SECONDS - 2)
-        self.assertEqual(self.controls(), first)  # not yet
-        self.tick(2)
-        texts = self.texts()
-        self.assertEqual(texts[0], "[B]WHY THIS SONG[/B]")
-        self.assertIn("Song 1", texts[-1:])  # now a small card below
-        self.assertFalse(any(control in self.controls() for control in first))
-        self.tick(playback_screen.ROTATE_SECONDS)
-        self.assertEqual(self.kickers(), ["[B]ON AIR[/B]", "[B]WHY THIS SONG[/B]", "[B]NOW PLAYING[/B]"])
-        for _ in range(4):
-            self.tick(playback_screen.ROTATE_SECONDS)
-        self.assertEqual(len(self.kickers()), 1 + playback_screen.EARLIER)
+        self.assertEqual(kodi.window_controls.get(VIS, []), [])
 
-    def test_a_new_song_brings_every_card_up_to_date(self):
+    def test_a_station_gets_both_windows(self):
         self.start_station()
         kodi.window_id = VIS
         self.tick()
-        self.tick(playback_screen.ROTATE_SECONDS)
-        self.tick(playback_screen.ROTATE_SECONDS)  # On air in front, Why this song and Now playing below
-        self.rate(kodi.playlist[1][0], energy=9.0)
+        upper = self.window_texts("upper")
+        self.assertEqual(upper[0], "[B]NOW PLAYING[/B]")
+        self.assertEqual(upper[1], "● ○ ○ ○")  # the pages (song, why, on air, up next) and which one this is
+        self.assertEqual(upper[2:4], ["Song 1", "Artist 1"])
+        self.assertEqual(self.kicker("lower"), "[B]THE STATION'S JOURNEY[/B]")
+        self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))
+        _x, upper_y, _w, upper_h = self.screen.upper.controls[0].rect
+        _x, lower_y, _w, _h = self.screen.lower.controls[0].rect
+        self.assertEqual(lower_y, upper_y + upper_h + playback_screen.GAP)
+
+    def test_the_window_above_turns_its_pages_in_place(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        kickers = [self.kicker("upper")]
+        for _ in range(4):
+            self.tick(UPPER)
+            kickers.append(self.kicker("upper"))
+        self.assertEqual(kickers, ["[B]NOW PLAYING[/B]", "[B]WHY THIS SONG[/B]", "[B]ON AIR[/B]", "[B]UP NEXT[/B]",
+                                   "[B]NOW PLAYING[/B]"])
+        self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))  # the old pages are gone
+
+    def test_a_new_song_starts_the_window_above_again(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.tick(UPPER)
+        lower = list(self.screen.lower.controls)
         kodi.go_to(1)
         kodi.info_labels["MusicPlayer.Title"] = "Song 2"
         self.tick()
-        texts = self.texts()
-        self.assertEqual(texts[:2], ["[B]NOW PLAYING[/B]", "Song 2"])
-        self.assertEqual(self.kickers()[1:], ["[B]ON AIR[/B]", "[B]WHY THIS SONG[/B]"])
-        self.assertEqual(texts[-1], "Rated by test")  # the small card is the new song's, not the old one's
+        self.assertEqual(self.window_texts("upper")[:3], ["[B]NOW PLAYING[/B]", "● ○ ○ ○", "Song 2"])
+        self.assertEqual(self.screen.lower.controls, lower)  # the context stays
+
+    def test_the_context_comes_from_claude_once_and_turns_slowly(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()  # shown: the notes are asked for in the background
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("Seed: ", self.asked[0])
+        self.next_lower()
+        self.assertEqual(self.kicker("lower"), "[B]BACKGROUND[/B]")
+        self.assertEqual(self.window_texts("lower")[2:4], ["Born in Basildon", "Synth-pop from Essex."])
+        for expected in ("[B]THE ERA[/B]", "[B]THE SCENE[/B]", "[B]THE STATION'S JOURNEY[/B]"):
+            self.next_lower()
+            self.assertEqual(self.kicker("lower"), expected)
+        self.assertEqual(len(self.asked), 1)
+        stored = json.load(open(os.path.join(main.get_profile_dir(), playback_screen.CONTEXT_FILE), encoding="utf-8"))
+        self.assertEqual(len(stored), 1)
+
+    def test_the_two_windows_never_change_at_once(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        changes = []
+        for _ in range(3 * LOWER):
+            before = (self.screen.upper.shown_ts, self.screen.lower.shown_ts)
+            self.tick()
+            after = (self.screen.upper.shown_ts, self.screen.lower.shown_ts)
+            changes.append((after[0] != before[0], after[1] != before[1]))
+        self.assertNotIn((True, True), changes)
+        self.assertGreaterEqual(sum(lower for _upper, lower in changes), 2)
+
+    def test_nothing_about_what_wont_be_heard(self):
+        self.start_station()
+        self.add_event(kind="refill", seed="Artist 3 - Song 3", checked=True, added=["Artist 4 - Song 4"],
+                       removed=[{"track": "Suede - She", "reason": "Mid-90s guitar Britpop"}],
+                       skipped=[{"track": "Blur - Girls", "reason": "Too cheerful"}])
+        upper, lower = playback_screen.build_pages(main, self.clock.now)
+        refills = next(item for item in lower if item["kind"] == "refills")
+        self.assertEqual((refills["title"], refills["body"]),
+                         ("1 song added from Artist 3 - Song 3", "Artist 4 - Song 4"))
+        everything = json.dumps(upper + lower)
+        self.assertNotIn("Suede", everything)
+        self.assertNotIn("Blur", everything)
 
     def test_why_this_song_from_the_checks(self):
         self.start_station()
         self.rate(kodi.player.file, energy=7.5, mood=2.5, production=9.0, sounding_year=1987.0)
-        self.add_check(kind="refill", profile=dict(energy=7.0, mood=3.0, production=4.0, sounding_year=1988,
-                                                   description="Dark, driving synth anthems"),
-                       removed=[{"track": "Suede - She", "reason": "Mid-90s guitar Britpop, wrong era"}])
-        stories = {item["kind"]: item for item in playback_screen.build_stories(main, self.clock.now)}
-        why = stories["judgement"]
+        self.add_event(kind="refill", profile=dict(energy=7.0, mood=3.0, production=4.0, sounding_year=1988,
+                                                   description="Dark, driving synth anthems"))
+        upper, _lower = playback_screen.build_pages(main, self.clock.now)
+        pages = {item["kind"]: item for item in upper}
+        why = pages["judgement"]
         self.assertEqual(why["title"], "Rated by test")
         self.assertIn("Like the station: energy driving, mood brooding", why["body"])
         self.assertIn("sounds like 1987", why["body"])
         self.assertIn("Apart: production glossy, where the station is natural.", why["body"])
         self.assertTrue(why["meta"].startswith("The picked song"))  # the station's first song
-        self.assertEqual(stories["sound"]["title"], "Dark, driving synth anthems")
-        self.assertEqual(stories["sound"]["body"],
+        self.assertEqual(pages["sound"]["title"], "Dark, driving synth anthems")
+        self.assertEqual(pages["sound"]["body"],
                          "energy driving · mood brooding · production natural · sounds like 1988")
-        turned = stories["turned_down"]
-        self.assertEqual((turned["title"], turned["body"]), ("Suede - She", "Mid-90s guitar Britpop, wrong era"))
-        self.assertEqual([item["kind"] for item in playback_screen.build_stories(main, self.clock.now)],
-                         [kind for kind in playback_screen.ORDER if kind in stories])
+        self.assertEqual([item["kind"] for item in upper],
+                         [kind for kind in playback_screen.UPPER_ORDER if kind in pages])
 
-    def test_leaving_the_screen_takes_the_feed_away(self):
+    def test_leaving_the_screen_takes_the_windows_away(self):
         self.start_station()
         kodi.window_id = VIS
         self.tick()
         kodi.window_id = 10502
         self.tick()
-        self.assertEqual(self.controls(), [])
+        self.assertEqual(kodi.window_controls[VIS], [])
         kodi.window_id = VIS
         self.tick()
-        self.assertTrue(self.controls())
+        self.assertTrue(kodi.window_controls[VIS])
         kodi.window_controls[VIS] = []  # Kodi unloaded the window when it was left: the controls went with it
         kodi.window_id = 10000
         self.tick()
@@ -151,44 +211,61 @@ class PlaybackScreenTest(SourceTestCase):
         kodi.play_file(SONGS[0])
         kodi.window_id = VIS
         self.tick()
-        self.assertEqual(self.controls(), [])
+        self.assertEqual(kodi.window_controls.get(VIS, []), [])
 
-    def test_a_mix_gets_its_own_story(self):
+    def test_a_mix_gets_its_own_pages(self):
         kodi.play_file(SONGS[0])
         kodi.respond("select", 0)
         self.run_plugin(action="generate_current_mix")
         kodi.window_id = VIS
         self.tick()
-        self.tick(playback_screen.ROTATE_SECONDS)
-        self.assertEqual(self.texts()[:3],
-                         ["[B]WHY THIS SONG[/B]", "Not rated yet", "Character Balanced · Intent Mixed"])
-        self.tick(playback_screen.ROTATE_SECONDS)
-        texts = self.texts()
+        self.tick(UPPER)
+        self.assertEqual(self.window_texts("upper")[:4],
+                         ["[B]WHY THIS SONG[/B]", "○ ● ○ ○", "Not rated yet", "Character Balanced · Intent Mixed"])
+        self.tick(UPPER)
+        texts = self.window_texts("upper")
         self.assertEqual(texts[0], "[B]MIX[/B]")
         self.assertIn("Created ", " ".join(texts))
 
-    def test_a_station_that_ends_takes_its_feed_with_it(self):
+    def test_a_station_that_ends_takes_its_windows_with_it(self):
         self.start_station()
         kodi.window_id = VIS
         self.tick()
         main.end_playing_station("manual_stop")
-        self.tick(playback_screen.ROTATE_SECONDS)
-        self.assertEqual(self.controls(), [])
+        self.tick(UPPER)
+        self.assertEqual(kodi.window_controls[VIS], [])
+
+    def test_without_claude_the_context_is_what_the_station_knows(self):
+        def no_cli():
+            raise main.mix_assist_claude.ClaudeError(main.mix_assist_claude.NOT_FOUND, "The Claude CLI was not found.")
+
+        with mock.patch.object(main, "mix_assist_ask", no_cli):
+            self.start_station()
+            kodi.window_id = VIS
+            self.tick()
+            self.next_lower()
+        self.assertEqual(self.kicker("lower"), "[B]THE STATION'S JOURNEY[/B]")
+        self.assertEqual(self.asked, [])
 
 
 class LayoutTest(SourceTestCase):
-    def test_a_long_story_stays_in_its_column_and_on_the_screen(self):
-        front = playback_screen.story("source", "On air", "A very long station name that needs two lines",
-                                      "word " * 200, "Picked song: X", image="cover.jpg")
-        earlier = [playback_screen.story("now_playing", "Now playing", "Song " * 20)] * 2
-        specs = playback_screen.feed_layout(1920, front, earlier)
+    def test_both_windows_stay_in_their_column_and_on_the_screen(self):
+        long = playback_screen.page("source", "On air", "A very long station name that needs two lines or more",
+                                    "word " * 200, "Picked song: X", image="cover.jpg")
         left, right = 1920 - playback_screen.MARGIN - playback_screen.COLUMN_WIDTH, 1920 - playback_screen.MARGIN
-        for spec in specs:
-            self.assertGreaterEqual(spec["x"], left)
-            self.assertLessEqual(spec["x"] + spec["w"], right)
-        self.assertLessEqual(max(spec["y"] + spec["h"] for spec in specs), 1080)
+        for which in ("upper", "lower"):
+            specs = playback_screen.window_layout(1920, which, long, 0, 5, "cover.jpg")
+            card = specs[0]
+            for spec in specs:
+                self.assertGreaterEqual(spec["x"], left)
+                self.assertLessEqual(spec["x"] + spec["w"], right)
+                self.assertLessEqual(spec["y"] + spec["h"], card["y"] + card["h"], spec)
+            self.assertLessEqual(card["y"] + card["h"], 1080)
 
-    def test_shorten_ends_at_a_sentence_or_a_word(self):
+    def test_shorten_and_fit_lines(self):
         self.assertEqual(playback_screen.shorten("One two three. Four five six.", 20), "One two three.")
         self.assertEqual(playback_screen.shorten("alpha beta gamma delta epsilon", 18), "alpha beta gamma …")
         self.assertEqual(playback_screen.shorten("  short\n text ", 50), "short text")
+        self.assertEqual(playback_screen.fit_lines("a\nb\nc\nd", 2), "a\nb")
+        fitted = playback_screen.fit_lines("word " * 100, 2)
+        self.assertLessEqual(len(fitted), 2 * playback_screen.BODY_CHARS + 2)  # with " …"
