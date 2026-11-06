@@ -70,6 +70,12 @@ class PlaybackScreenTest(SourceTestCase):
         return [control.args[0] if isinstance(control, fake_kodi.ControlLabel) else control.text
                 for control in controls if not isinstance(control, fake_kodi.ControlImage)]
 
+    def dots(self, which):
+        """The window's page dots, ● for the shown page (in the highlight colour), ○ for the others."""
+        return "".join("●" if control.kwargs.get("colorDiffuse") == self.screen.accent else "○"
+                       for control in getattr(self.screen, which).controls
+                       if isinstance(control, fake_kodi.ControlImage) and control.args[0] == playback_screen.DOT_IMAGE)
+
     def kicker(self, which):
         return self.window_texts(which)[0]
 
@@ -99,8 +105,8 @@ class PlaybackScreenTest(SourceTestCase):
         self.tick()
         upper = self.window_texts("upper")
         self.assertEqual(upper[0], "[B]NOW PLAYING[/B]")
-        self.assertEqual(upper[1], "● ○ ○ ○")  # the pages (song, why, on air, up next) and which one this is
-        self.assertEqual(upper[2:4], ["Song 1", "Artist 1"])
+        self.assertEqual(self.dots("upper"), "●○○○")  # the pages (song, why, on air, up next) and which one this is
+        self.assertEqual(upper[1:3], ["Song 1", "Artist 1"])
         self.assertEqual(self.kicker("lower"), "[B]THE STATION'S JOURNEY[/B]")
         self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))
         _x, upper_y, _w, upper_h = self.screen.upper.controls[0].rect
@@ -128,7 +134,8 @@ class PlaybackScreenTest(SourceTestCase):
         kodi.go_to(1)
         kodi.info_labels["MusicPlayer.Title"] = "Song 2"
         self.tick()
-        self.assertEqual(self.window_texts("upper")[:3], ["[B]NOW PLAYING[/B]", "● ○ ○ ○", "Song 2"])
+        self.assertEqual(self.window_texts("upper")[:2], ["[B]NOW PLAYING[/B]", "Song 2"])
+        self.assertEqual(self.dots("upper"), "●○○○")
         self.assertEqual(self.screen.lower.controls, lower)  # the context stays
 
     def test_the_context_comes_from_claude_once_and_turns_slowly(self):
@@ -139,7 +146,7 @@ class PlaybackScreenTest(SourceTestCase):
         self.assertIn("Seed: ", self.asked[0])
         self.next_lower()
         self.assertEqual(self.kicker("lower"), "[B]BACKGROUND[/B]")
-        self.assertEqual(self.window_texts("lower")[2:4], ["Born in Basildon", "Synth-pop from Essex."])
+        self.assertEqual(self.window_texts("lower")[1:3], ["Born in Basildon", "Synth-pop from Essex."])
         for expected in ("[B]THE ERA[/B]", "[B]THE SCENE[/B]", "[B]THE STATION'S JOURNEY[/B]"):
             self.next_lower()
             self.assertEqual(self.kicker("lower"), expected)
@@ -220,8 +227,9 @@ class PlaybackScreenTest(SourceTestCase):
         kodi.window_id = VIS
         self.tick()
         self.tick(UPPER)
-        self.assertEqual(self.window_texts("upper")[:4],
-                         ["[B]WHY THIS SONG[/B]", "○ ● ○ ○", "Not rated yet", "Character Balanced · Intent Mixed"])
+        self.assertEqual(self.window_texts("upper")[:3],
+                         ["[B]WHY THIS SONG[/B]", "Not rated yet", "Character Balanced · Intent Mixed"])
+        self.assertEqual(self.dots("upper"), "○●○○")
         self.tick(UPPER)
         texts = self.window_texts("upper")
         self.assertEqual(texts[0], "[B]MIX[/B]")
