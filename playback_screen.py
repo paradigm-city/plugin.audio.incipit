@@ -1,49 +1,57 @@
-"""The playback screen (roadmap I36, prototype): while a station or a mix plays, a feed of stories over Kodi's
-full-screen music screen, where the listener's visualisation runs and the skin shows the song.
+"""The playback screen (roadmap I36, prototype): while a station or a mix plays, two windows over Kodi's full-screen
+music screen, where the listener's visualisation runs and the skin shows the song.
 
 A Python add-on can't be a visualisation (those are compiled add-ons), so the service lays its own controls onto
 that window (Window(12006).addControls): unlike a dialog they take no keys, so the OSD, skip and pause work as
-always. The feed reads like a blog's: one story at a time in a large card (a picture, a kicker, a headline, a few
-lines, when), the stories shown before it below as small cards. A new song starts with "Now playing" and brings every
-card up to date; after that the stories rotate every ROTATE_SECONDS. The prototype's stories: what plays, why this
-song (what the checks know of it: Character's ratings against the station's or mix's profile, whether Intent judged
-it), the station or mix, its sound, what the checks turned down and why, what happened last, what comes next; the
-context and the AI's suggestions come later (I36).
+always. Each window shows one page at a time and turns to the next in place (a fade; dots tell which page):
+
+- "On air", above: what is played. The song, why it is here (what the checks know of it), the station or mix, its
+  sound, what comes next. A new song starts it again with the song; then it turns every UPPER_SECONDS.
+- "Context", below: beyond what is played, slower (LOWER_SECONDS) and never at the same moment as the one above.
+  The music's background, era and scene, written by Claude when the screen is first shown for a station or mix
+  (the listener's choice: only when it is looked at) and kept with it; how the station came about and moved; its
+  refills; a mix's history.
+
+Nothing about what the listener won't hear: no songs the checks turned down or took out (the listener, 2026-11-06).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import threading
 import time
 
 import xbmc
 import xbmcaddon
 import xbmcgui
 
-from logs import log_general
+from logs import log_ai, log_general
 
 VISUALISATION_WINDOW = 12006  # Kodi's full-screen music screen (WINDOW_VISUALISATION)
-ROTATE_SECONDS = 20  # how long a story stays in front (short while testing; a setting later)
-EARLIER = 2  # stories shown before, as small cards below the front one
-ORDER = ("now_playing", "judgement", "source", "sound", "turned_down", "latest", "up_next")  # the rotation
+UPPER_SECONDS, LOWER_SECONDS = 15, 60  # how long a page stays (a setting later)
+QUIET_SECONDS = 5  # the windows don't change within this time of each other
+UPPER_ORDER = ("song", "judgement", "source", "sound", "up_next")
+LOWER_ORDER = ("background", "era", "scene", "journey", "refills", "history")
 
 # The look, in the skin's coordinates (1920 x 1080 for most skins; the column is laid out from the window's width).
 COLUMN_WIDTH, MARGIN, TOP, GAP, PAD = 600, 60, 130, 18, 28  # TOP: below the clock most skins show
-HERO_HEIGHT = 220
+HERO_HEIGHT = 200
 FONTS = {"kicker": "font10", "title": "font45", "body": "font12", "meta": "font10", "small": "font14"}
 LINE = {"kicker": 34, "title": 58, "body": 36, "meta": 32, "small": 44}  # line heights of those fonts
-TITLE_CHARS, BODY_CHARS, BODY_LINES = 32, 60, 5  # about as many characters as fit on a line of the card (Arctic Fuse)
-CARD, CARD_EARLIER = "E6101318", "B3101318"
+TITLE_CHARS, SMALL_CHARS, BODY_CHARS = 32, 44, 60  # about as many characters as fit a line (measured on Arctic Fuse)
+UPPER_BODY_LINES, LOWER_BODY_LINES = 4, 3
+CARD = "E6101318"
 TEXT, TEXT_BODY, TEXT_META = "FFFFFFFF", "E0FFFFFF", "99FFFFFF"
-FADE_IN = [("visible", "effect=fade start=0 end=100 time=450"),
-           ("visible", "effect=slide start=0,-36 end=0,0 time=450 tween=cubic easing=out")]
+ALIGN_RIGHT = 1  # XBFONT_RIGHT
+FADE_IN = [("visible", "effect=fade start=0 end=100 time=500")]
 
 WHITE = os.path.join(xbmcaddon.Addon().getAddonInfo("path"), "resources", "skins", "Default", "media",
                      "musicip-white.png")
 
 
-def story(kind: str, kicker: str, title: str, body: str = "", meta: str = "", image: str = "") -> dict:
+def page(kind: str, kicker: str, title: str, body: str = "", meta: str = "", image: str = "") -> dict:
     return {"kind": kind, "kicker": kicker, "title": title, "body": body, "meta": meta, "image": image}
 
 
@@ -66,95 +74,21 @@ def shorten(text: str, limit: int) -> str:
     return cut[:end + 1] if end > limit // 2 else cut[:cut.rfind(" ")].rstrip(",;:") + " …"
 
 
-def now_playing_story() -> dict:
-    label = xbmc.getInfoLabel
-    album = " · ".join(part for part in (label("MusicPlayer.Album"), label("MusicPlayer.Year")) if part)
-    return story("now_playing", "Now playing", label("MusicPlayer.Title") or "?", label("MusicPlayer.Artist"),
-                 album, label("MusicPlayer.Cover"))
-
-
-def up_next_story() -> dict:
-    songs = []
-    for offset in (1, 2, 3):
-        title = xbmc.getInfoLabel(f"MusicPlayer.offset({offset}).Title")
-        if title:
-            artist = xbmc.getInfoLabel(f"MusicPlayer.offset({offset}).Artist")
-            songs.append(f"{title} · {artist}" if artist else title)
-    if not songs:
-        return {}
-    return story("up_next", "Up next", songs[0], "\n".join(f"then {song}" for song in songs[1:]))
-
-
-def station_stories(plugin, state: dict, now: float) -> list[dict]:
-    name = plugin.station_name(state) or "Radio station"
-    intent = str(state.get("intent") or state.get("saved_intent") or "")
-    favourite = (plugin.find_radio_favourite(favourite_id=str(state["favourite_id"])) if state.get("favourite_id")
-                 else None)
-    image = ""
-    for candidate in ((favourite or {}).get("cover_plain"), (favourite or {}).get("cover"),
-                      plugin.station_collage_paths(state)[0]):
-        if candidate and os.path.isfile(str(candidate)):
-            image = str(candidate)
+def fit_lines(text: str, lines: int, chars: int = BODY_CHARS) -> str:
+    """The text cut to about as many lines of the card (a text box doesn't clip: more would run over)."""
+    kept, used = [], 0
+    for line in str(text or "").splitlines():
+        need = max(1, -(-len(line) // chars))
+        if used + need > lines:
+            if lines - used > 0:
+                kept.append(shorten(line, (lines - used) * chars))
             break
-    stories = [story("source", "On air", name, shorten(intent, 260), plugin.radio_facts(state), image)]
-    events = [event for event in state.get("events") or [] if isinstance(event, dict)]
-    started = next((event for event in events if event.get("kind") == "started"), {})
-    checks = check_settings(plugin, started.get("openness"), started.get("perspective"))
-    profiles = plugin.radio_profiles(events)
-    profile, measured = (profiles[-1][1], profiles[-1][0]) if profiles else ({}, 0)
-    song = playing_file()
-    entry = next((entry for entry in state.get("queue") or []
-                  if same_file(plugin, entry.get("file"), song)), {})
-    verdict = ("The picked song" if same_file(plugin, song, state.get("seed")) else
-               "Passed the station's checks" if entry.get("checked") else "Added without a check")
-    stories.append(judgement_story(plugin, song, profile, "the station", " · ".join(filter(None, [verdict, checks]))))
-    stories.append(sound_story(plugin, "The station's sound", profile, f"measured {ago(measured, now)}"
-                               if measured else ""))
-    for event in reversed(events):  # the last check that turned songs down, and why
-        turned = [item for item in (event.get("removed") or []) + (event.get("skipped") or [])
-                  if isinstance(item, dict) and item.get("track")]
-        if turned:
-            item = turned[int(now // ROTATE_SECONDS) % len(turned)]
-            stories.append(story("turned_down", "Turned down", plugin.plain(item["track"]),
-                                 plugin.plain(item.get("reason") or ""),
-                                 f"{len(turned)} turned down at the last check, {ago(event.get('ts'), now)}"))
-            break
-    for event in reversed(events):
-        lines = plugin.format_radio_event(event)
-        if lines and event.get("kind") != "started":
-            headline = shorten(plugin.plain(lines[0]), 2 * TITLE_CHARS)
-            details = plugin.plain("\n".join(line.lstrip("- ") for line in lines[1:4]))
-            stories.append(story("latest", "Latest on the station", headline, details, ago(event.get("ts"), now)))
-            break
-    return [item for item in stories if item]
+        kept.append(line)
+        used += need
+    return "\n".join(kept)
 
 
-def mix_stories(plugin, cache_path: str) -> list[dict]:
-    info = plugin.mix_info_parts(cache_path)
-    tracks = plugin.load_mix_by_cache_path(cache_path)
-    meta = plugin.get_saved_mix_metadata(cache_path, tracks)
-    about = " ".join(str(line) for line in info.get("about") or [] if not str(line).startswith(("(", "Checks:")))
-    stories = [story("source", "Mix", info.get("title") or "Mix", shorten(about or info.get("from") or "", 260),
-                     plugin.plain(info.get("facts") or ""), plugin.existing_mix_collage(cache_path, tracks))]
-    checks = ("Checks off" if plugin.mix_checks_off(meta) else
-              check_settings(plugin, plugin.mix_openness_index(meta), plugin.mix_perspective_index(meta)))
-    profile = info.get("profile") or {}
-    stories.append(judgement_story(plugin, playing_file(), profile, "the mix", checks))
-    stories.append(sound_story(plugin, "The mix's sound", profile, plugin.plain(info.get("rated") or ""),
-                               " · ".join(info.get("sound") or [])))
-    changes = [line for line in info.get("changes") or [] if not line.startswith("(")]
-    if changes:
-        headline = shorten(plugin.plain(changes[0]), 2 * TITLE_CHARS)
-        stories.append(story("turned_down", "Taken out by the checks", headline, plugin.plain("\n".join(changes[1:3])),
-                             f"{len(changes)} change(s) at the last check"))
-    history = [line for line in str(info.get("history") or "").splitlines() if line.strip()]
-    if history:
-        stories.append(story("latest", "Latest on the mix", shorten(plugin.plain(history[-1]), 2 * TITLE_CHARS)))
-    return [item for item in stories if item]
-
-
-# --- What the checks know of the song: Character's ratings (the AI's description of its album or track and its
-# values on the 8 dimensions) against the station's or mix's profile, and Intent's verdict. ---------------------
+# --- What plays, and what the checks know of it ---------------------------------------------------------------------
 
 RATINGS: dict = {}  # path -> the song's rating, kept while the service runs (one not rated yet is looked up again)
 
@@ -222,7 +156,26 @@ def in_words(plugin, key: str, value: float) -> str:
     return f"{dimension.name.lower()} {dimension.labels[max(0, min(4, int(round(value / 2.5))))]}"
 
 
-def judgement_story(plugin, path: str, profile: dict, where: str, meta: str) -> dict:
+def song_page() -> dict:
+    label = xbmc.getInfoLabel
+    album = " · ".join(part for part in (label("MusicPlayer.Album"), label("MusicPlayer.Year")) if part)
+    return page("song", "Now playing", label("MusicPlayer.Title") or "?", label("MusicPlayer.Artist"), album,
+                label("MusicPlayer.Cover"))
+
+
+def up_next_page() -> dict:
+    songs = []
+    for offset in (1, 2, 3):
+        title = xbmc.getInfoLabel(f"MusicPlayer.offset({offset}).Title")
+        if title:
+            artist = xbmc.getInfoLabel(f"MusicPlayer.offset({offset}).Artist")
+            songs.append(f"{title} · {artist}" if artist else title)
+    if not songs:
+        return {}
+    return page("up_next", "Up next", songs[0], "\n".join(f"then {song}" for song in songs[1:]))
+
+
+def judgement_page(plugin, path: str, profile: dict, where: str, meta: str) -> dict:
     """Why this song: the AI's description of it, what it shares with the station's or mix's profile and where it
     lies apart."""
     rating = song_rating(plugin, path)
@@ -247,11 +200,11 @@ def judgement_story(plugin, path: str, profile: dict, where: str, meta: str) -> 
     title = str(rating.get("description") or "")
     if not title and not meta:
         return {}
-    return story("judgement", "Why this song", shorten(title, 2 * TITLE_CHARS) or "Not rated yet", "\n".join(lines),
-                 meta)
+    return page("judgement", "Why this song", shorten(title, 2 * TITLE_CHARS) or "Not rated yet", "\n".join(lines),
+                meta)
 
 
-def sound_story(plugin, kicker: str, profile: dict, meta: str, more: str = "") -> dict:
+def sound_page(plugin, kicker: str, profile: dict, meta: str, more: str = "") -> dict:
     """The station's or mix's sound: its profile in words (Character's measure of it)."""
     values = profile_numbers(profile)
     if not values:
@@ -259,7 +212,85 @@ def sound_story(plugin, kicker: str, profile: dict, meta: str, more: str = "") -
     words = [in_words(plugin, key, values[key]) for key in plugin.mix_assist_dimensions.ALL_KEYS if key in values]
     title = str(profile.get("description") or "") or ", ".join(words[:3])
     body = " · ".join(words) + (f"\n{more}" if more else "")
-    return story("sound", kicker, shorten(title, 2 * TITLE_CHARS), body, meta)
+    return page("sound", kicker, shorten(title, 2 * TITLE_CHARS), body, meta)
+
+
+def station_image(plugin, state: dict) -> str:
+    favourite = (plugin.find_radio_favourite(favourite_id=str(state["favourite_id"])) if state.get("favourite_id")
+                 else None)
+    for candidate in ((favourite or {}).get("cover_plain"), (favourite or {}).get("cover"),
+                      plugin.station_collage_paths(state)[0]):
+        if candidate and os.path.isfile(str(candidate)):
+            return str(candidate)
+    return ""
+
+
+def added_songs(event: dict) -> list[str]:
+    return [str(item.get("track") if isinstance(item, dict) else item) for item in event.get("added") or [] if item]
+
+
+def station_pages(plugin, state: dict, now: float) -> tuple[list[dict], list[dict]]:
+    """(On air pages, context pages) of a playing station."""
+    events = [event for event in state.get("events") or [] if isinstance(event, dict)]
+    started = next((event for event in events if event.get("kind") == "started"), {})
+    profiles = plugin.radio_profiles(events)
+    profile, measured = (profiles[-1][1], profiles[-1][0]) if profiles else ({}, 0)
+    song = playing_file()
+    entry = next((entry for entry in state.get("queue") or [] if same_file(plugin, entry.get("file"), song)), {})
+    verdict = ("The picked song" if same_file(plugin, song, state.get("seed")) else
+               "Passed the station's checks" if entry.get("checked") else "Added without a check")
+    checks = check_settings(plugin, started.get("openness"), started.get("perspective"))
+    name = plugin.station_name(state) or "Radio station"
+    intent = str(state.get("intent") or state.get("saved_intent") or "")
+    upper = [page("source", "On air", name, intent, plugin.radio_facts(state), station_image(plugin, state)),
+             judgement_page(plugin, song, profile, "the station", " · ".join(filter(None, [verdict, checks]))),
+             sound_page(plugin, "The station's sound", profile, f"measured {ago(measured, now)}" if measured else "")]
+
+    lower = []
+    seed = started.get("seed") or plugin.path_to_label(str(state.get("seed") or ""))
+    journey = [f"It started from {seed}, {ago(started.get('ts') or state.get('playing_started_ts'), now)}."]
+    if len(profiles) > 1:
+        first, last = profile_numbers(profiles[0][1]), profile_numbers(profiles[-1][1])
+        moved = [key for key in plugin.mix_assist_dimensions.ALL_KEYS if key in first and key in last
+                 and abs(first[key] - last[key]) >= (5 if key == plugin.mix_assist_dimensions.ERA_KEY else 1.5)]
+        journey.append("Since then: " + ", ".join(
+            f"{in_words(plugin, key, first[key])} → {in_words(plugin, key, last[key]).split(' ', 1)[-1]}"
+            for key in moved) + "." if moved else "Since then it has kept close to that song.")
+    lower.append(page("journey", "The station's journey", name, "\n".join(journey)))
+    for event in reversed(events):  # the last time songs came in: what was added (not what was left out)
+        added = added_songs(event)
+        if event.get("kind") in ("start_check", "refill") and added:
+            source = f" from {event['seed']}" if event.get("seed") else ""
+            songs = f"{len(added)} song{'' if len(added) == 1 else 's'}"
+            headline = (f"{songs} added{source}" if event.get("kind") == "refill" else f"The first songs: {songs} added")
+            lower.append(page("refills", "The station at work", headline, "\n".join(added),
+                              ago(event.get("ts"), now) + (" · checked" if event.get("checked") or
+                                                           event.get("kind") == "start_check" else "")))
+            break
+    return upper, lower
+
+
+def mix_pages(plugin, cache_path: str) -> tuple[list[dict], list[dict]]:
+    """(On air pages, context pages) of a playing mix."""
+    info = plugin.mix_info_parts(cache_path)
+    tracks = plugin.load_mix_by_cache_path(cache_path)
+    meta = plugin.get_saved_mix_metadata(cache_path, tracks)
+    about = " ".join(str(line) for line in info.get("about") or [] if not str(line).startswith(("(", "Checks:")))
+    checks = ("Checks off" if plugin.mix_checks_off(meta) else
+              check_settings(plugin, plugin.mix_openness_index(meta), plugin.mix_perspective_index(meta)))
+    profile = info.get("profile") or {}
+    upper = [page("source", "Mix", info.get("title") or "Mix", about or info.get("from") or "",
+                  plugin.plain(info.get("facts") or ""), plugin.existing_mix_collage(cache_path, tracks)),
+             judgement_page(plugin, playing_file(), profile, "the mix", checks),
+             sound_page(plugin, "The mix's sound", profile, plugin.plain(info.get("rated") or ""),
+                        " · ".join(info.get("sound") or []))]
+    lower = []
+    history = [line for line in str(info.get("history") or "").splitlines()
+               if line.strip() and "removed" not in line.lower()]  # nothing about what won't be heard
+    if history:
+        lower.append(page("history", "The mix's story", info.get("title") or "Mix",
+                          plugin.plain("\n".join(history[-3:])), plugin.plain(" · ".join(info.get("made") or []))))
+    return upper, lower
 
 
 def playing_source(plugin) -> tuple[str, object]:
@@ -270,74 +301,224 @@ def playing_source(plugin) -> tuple[str, object]:
     return ("mix", cache_path) if cache_path else ("", None)
 
 
-def build_stories(plugin, now: float) -> list[dict]:
+def build_pages(plugin, now: float, context: "ContextNotes | None" = None) -> tuple[list[dict], list[dict]]:
+    """(On air pages, context pages), each in its order; ([], []) when neither a station nor a mix plays."""
     kind, source = playing_source(plugin)
     if not kind:
-        return []
-    stories = [now_playing_story()]
-    stories += station_stories(plugin, source, now) if kind == "station" else mix_stories(plugin, source)
-    up_next = up_next_story()
-    stories += [up_next] if up_next else []
-    return sorted(stories, key=lambda item: ORDER.index(item["kind"]))
+        return [], []
+    upper, lower = station_pages(plugin, source, now) if kind == "station" else mix_pages(plugin, source)
+    upper = [song_page()] + upper + [up_next_page()]
+    if context:
+        lower = context.pages(plugin, kind, source) + lower
+    upper = sorted((item for item in upper if item), key=lambda item: UPPER_ORDER.index(item["kind"]))
+    lower = sorted((item for item in lower if item), key=lambda item: LOWER_ORDER.index(item["kind"]))
+    return upper, lower
 
 
-def feed_layout(width: int, front: dict, earlier: list[dict]) -> list[dict]:
-    """The controls of the feed, top to bottom: the front story in a large card, the earlier ones small below it.
-    Each is {"type": image|label|text, "x", "y", "w", "h", ...}; pure, so it can be tested."""
+# --- The context Claude writes: background, era and scene, once per station or mix, when the screen is first shown
+# for it (the listener's choice of the cheaper way), kept in the profile folder. ------------------------------------
+
+CONTEXT_FILE = "playback_context.json"
+CONTEXT_KEEP = 200  # stations and mixes kept
+CONTEXT_RETRY_SECONDS = 600  # after a failed request
+CONTEXT_PROMPT = """You write short notes for a screen a listener sees while a radio station or a mix from their own
+music library plays. Write as a well-read music journalist and DJ would: about the music as its makers meant it and
+where it comes from, not about its popularity or charts.
+
+You get the station's or mix's first song (the seed), what it is about (its intent, if stated) and artists it plays.
+Write three notes about the music it plays:
+- "background": its cultural background: where it comes from, the movement or tradition, and what it stood for.
+- "era": its epoch: when this music was made, what the time was like for it, and when its sound comes from.
+- "scene": its scene: the places, clubs, labels or radio it lived on, and artists who shaped it (name some of those
+  playing where they belong to it).
+Each note has a headline of at most 6 words and a text of 2 or 3 sentences, at most 55 words. Only state what you
+are sure of; leave out dates, places and names you are not sure of. Plain text, no lists, no markdown."""
+CONTEXT_SCHEMA = {
+    "type": "object",
+    "properties": {"notes": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": ["background", "era", "scene"]},
+                       "headline": {"type": "string"}, "text": {"type": "string"}},
+        "required": ["kind", "headline", "text"]}}},
+    "required": ["notes"],
+}
+CONTEXT_KICKERS = {"background": "Background", "era": "The era", "scene": "The scene"}
+
+
+def context_key(kind: str, source) -> str:
+    """A favourite station keeps its notes; any other station has them while it plays; a mix keeps its own."""
+    if kind == "station":
+        return f"favourite:{source['favourite_id']}" if source.get("favourite_id") else \
+            f"station:{int(source.get('playing_started_ts') or 0)}"
+    return f"mix:{os.path.basename(str(source))}"
+
+
+def context_message(plugin, kind: str, source) -> str:
+    if kind == "station":
+        seed, intent = str(source.get("seed") or ""), str(source.get("intent") or source.get("saved_intent") or "")
+        files = [entry.get("file") for entry in source.get("queue") or [] if entry.get("file")]
+        name = plugin.station_name(source)
+    else:
+        info = plugin.mix_info_parts(source)
+        files = plugin.load_mix_by_cache_path(source)
+        seed = files[0] if files else ""
+        intent = " ".join(str(line) for line in info.get("about") or [] if not str(line).startswith(("(", "Checks:")))
+        name = info.get("title") or ""
+    artists = []
+    for label in (plugin.path_to_label(str(path)) for path in files):
+        artist = label.split(" - ", 1)[0].strip()
+        if artist and artist not in artists:
+            artists.append(artist)
+    return "\n".join(filter(None, [
+        f"A {'radio station' if kind == 'station' else 'mix'}" + (f" called {name!r}" if name else "") + ".",
+        f"Seed: {plugin.path_to_label(seed)}" if seed else "",
+        f"What it is about: {intent}" if intent else "",
+        f"Artists it plays: {', '.join(artists[:15])}" if artists else ""]))
+
+
+class ContextNotes:
+    """Claude's notes per station or mix: read from the file, asked for in a thread of their own when missing."""
+
+    def __init__(self):
+        self.thread: threading.Thread | None = None
+        self.failed: dict = {}  # key -> when a request failed
+
+    def path(self, plugin) -> str:
+        return os.path.join(plugin.get_profile_dir(), CONTEXT_FILE)
+
+    def load(self, plugin) -> dict:
+        try:
+            with open(self.path(plugin), encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError):
+            return {}
+
+    def pages(self, plugin, kind: str, source) -> list[dict]:
+        key = context_key(kind, source)
+        notes = (self.load(plugin).get(key) or {}).get("notes") or []
+        if not notes:
+            self.request(plugin, kind, source, key)
+        return [page(note["kind"], CONTEXT_KICKERS.get(note["kind"], "Context"), str(note.get("headline") or ""),
+                     str(note.get("text") or ""), "Written by Claude")
+                for note in notes if note.get("kind") in CONTEXT_KICKERS]
+
+    def request(self, plugin, kind: str, source, key: str) -> None:
+        if self.thread and self.thread.is_alive():
+            return
+        if time.time() - self.failed.get(key, 0) < CONTEXT_RETRY_SECONDS:
+            return
+        try:
+            ask = plugin.mix_assist_ask()
+            message = context_message(plugin, kind, source)
+        except Exception as exc:  # no Claude CLI: no notes
+            self.failed[key] = time.time()
+            log_ai(f"Playback screen: no context notes for {key} ({exc}).")
+            return
+        log_ai(f"Playback screen: asking for the context notes of {key}:\n{message}")
+        self.thread = threading.Thread(target=self.ask, args=(plugin, ask, key, message), daemon=True)
+        self.thread.start()
+
+    def ask(self, plugin, ask, key: str, message: str) -> None:
+        started = time.time()
+        try:
+            answer = ask(CONTEXT_PROMPT, CONTEXT_SCHEMA, message, effort="low")
+            notes = [note for note in answer.get("notes") or [] if isinstance(note, dict)]
+            stored = self.load(plugin)
+            stored[key] = {"ts": int(time.time()), "notes": notes}
+            for old in sorted(stored, key=lambda item: stored[item].get("ts", 0))[:-CONTEXT_KEEP]:
+                del stored[old]
+            self.save(plugin, stored)
+            log_ai(f"Playback screen: {len(notes)} context note(s) for {key} in {time.time() - started:.0f} s: "
+                   + "; ".join(f"{note.get('kind')}: {note.get('headline')!r}" for note in notes))
+        except Exception as exc:
+            self.failed[key] = time.time()
+            log_ai(f"Playback screen: the context notes for {key} failed ({exc}).", xbmc.LOGWARNING)
+
+    def save(self, plugin, stored: dict) -> None:
+        target = self.path(plugin)
+        with open(target + ".part", "w", encoding="utf-8") as handle:
+            json.dump(stored, handle, ensure_ascii=False, indent=1)
+        os.replace(target + ".part", target)
+
+
+# --- The windows ---------------------------------------------------------------------------------------------------
+
+def dots(index: int, count: int) -> str:
+    return " ".join("●" if number == index else "○" for number in range(count)) if count > 1 else ""
+
+
+def upper_height() -> int:
+    return (HERO_HEIGHT + PAD + LINE["kicker"] + 2 * LINE["title"] + UPPER_BODY_LINES * LINE["body"] + 10
+            + LINE["meta"] + PAD)
+
+
+def lower_height() -> int:
+    return PAD + LINE["kicker"] + 2 * LINE["small"] + LOWER_BODY_LINES * LINE["body"] + 10 + LINE["meta"] + PAD
+
+
+def window_layout(width: int, which: str, item: dict, index: int, count: int, image: str = "") -> list[dict]:
+    """The controls of one window showing one page: "upper" (a picture on top, a large headline) or "lower" (text
+    only, smaller). Each is {"type": image|label|text, "x", "y", "w", "h", ...}; pure, so it can be tested. The
+    windows have a fixed height, so the one below stays where it is whatever the page above holds."""
     x, w = width - MARGIN - COLUMN_WIDTH, COLUMN_WIDTH
     inner = w - 2 * PAD
-    specs: list[dict] = []
-    y = TOP
-    hero = HERO_HEIGHT if front.get("image") else 0
-    title_lines = 2 if len(front.get("title") or "") > TITLE_CHARS else 1
-    body = front.get("body") or ""
-    body_lines = min(BODY_LINES, sum(-(-len(line) // BODY_CHARS) or 1 for line in body.splitlines()))
-    height = (hero + PAD + LINE["kicker"] + title_lines * LINE["title"]
-              + (body_lines * LINE["body"] + 10 if body_lines else 0) + (LINE["meta"] if front.get("meta") else 0) + PAD)
-    specs.append({"type": "image", "x": x, "y": y, "w": w, "h": height, "file": WHITE, "color": CARD, "front": True})
-    specs.append({"type": "image", "x": x, "y": y, "w": 6, "h": height, "file": WHITE, "color": "accent", "front": True})
-    if hero:
-        specs.append({"type": "image", "x": x + 6, "y": y, "w": w - 6, "h": hero, "file": front["image"],
-                      "aspect": 1, "front": True})
-    cy = y + hero + PAD
+    upper = which == "upper"
+    y = TOP if upper else TOP + upper_height() + GAP
+    height = upper_height() if upper else lower_height()
+    specs = [{"type": "image", "x": x, "y": y, "w": w, "h": height, "file": WHITE, "color": CARD},
+             {"type": "image", "x": x, "y": y, "w": 6, "h": height, "file": WHITE, "color": "accent"}]
+    cy = y
+    if upper:
+        if image:
+            specs.append({"type": "image", "x": x + 6, "y": y, "w": w - 6, "h": HERO_HEIGHT, "file": image,
+                          "aspect": 1})
+        cy += HERO_HEIGHT
+    cy += PAD
     specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
-                  "color": "accent", "text": f"[B]{front['kicker'].upper()}[/B]", "front": True})
+                  "color": "accent", "text": f"[B]{item['kicker'].upper()}[/B]"})
+    if count > 1:
+        specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
+                      "color": TEXT_META, "text": dots(index, count), "align": ALIGN_RIGHT})
     cy += LINE["kicker"]
-    specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": title_lines * LINE["title"],
-                  "font": FONTS["title"], "color": TEXT, "text": front["title"], "front": True})
-    cy += title_lines * LINE["title"]
-    if body_lines:
-        specs.append({"type": "text", "x": x + PAD, "y": cy + 6, "w": inner, "h": body_lines * LINE["body"],
-                      "font": FONTS["body"], "color": TEXT_BODY, "text": front["body"], "front": True})
-        cy += body_lines * LINE["body"] + 10
-    if front.get("meta"):
-        specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["meta"], "font": FONTS["meta"],
-                      "color": TEXT_META, "text": front["meta"], "front": True})
-    y += height + GAP
-    for item in earlier:
-        small = PAD // 2 + LINE["kicker"] + LINE["small"] + PAD // 2
-        specs.append({"type": "image", "x": x, "y": y, "w": w, "h": small, "file": WHITE, "color": CARD_EARLIER})
-        specs.append({"type": "label", "x": x + PAD, "y": y + PAD // 2, "w": inner, "h": LINE["kicker"],
-                      "font": FONTS["kicker"], "color": TEXT_META, "text": f"[B]{item['kicker'].upper()}[/B]"})
-        specs.append({"type": "label", "x": x + PAD, "y": y + PAD // 2 + LINE["kicker"], "w": inner,
-                      "h": LINE["small"], "font": FONTS["small"], "color": TEXT_BODY, "text": item["title"]})
-        y += small + GAP
+    font, line, chars = ("title", LINE["title"], TITLE_CHARS) if upper else ("small", LINE["small"], SMALL_CHARS)
+    title = shorten(item["title"], 2 * chars)
+    title_lines = 2 if len(title) > chars else 1
+    specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": title_lines * line, "font": FONTS[font],
+                  "color": TEXT, "text": title})
+    cy += title_lines * line + 6
+    body = fit_lines(item.get("body") or "", UPPER_BODY_LINES if upper else LOWER_BODY_LINES + 2 - title_lines)
+    if body:
+        lines = sum(max(1, -(-len(part) // BODY_CHARS)) for part in body.splitlines())
+        specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": lines * LINE["body"],
+                      "font": FONTS["body"], "color": TEXT_BODY, "text": body})
+    if item.get("meta"):
+        specs.append({"type": "label", "x": x + PAD, "y": y + height - PAD - LINE["meta"], "w": inner,
+                      "h": LINE["meta"], "font": FONTS["meta"], "color": TEXT_META, "text": item["meta"]})
     return specs
 
 
+class PageWindow:
+    """One window: its pages, the one shown, its controls."""
+
+    def __init__(self, which: str):
+        self.which = which
+        self.pages: list[dict] = []
+        self.kind, self.index, self.shown_ts, self.controls = "", 0, 0.0, []
+
+
 class PlaybackScreen:
-    """Follows the window and the playback once a second (the service's tick) and keeps the feed on the
+    """Follows the window and the playback once a second (the service's tick) and keeps the two windows on the
     full-screen music screen while a station or a mix plays."""
 
     def __init__(self, plugin_loader):
         self.plugin_loader = plugin_loader
-        self.controls: list = []
-        self.stories: list[dict] = []
-        self.front, self.shown_ts, self.song = 0, 0.0, ""
-        self.current = ""  # the kind of story in front
-        self.window = None
-        self.earlier: list[str] = []  # the kinds shown before, newest first; each drawn as it is now
-        self.accent = "FF4A90D9"
+        self.upper, self.lower = PageWindow("upper"), PageWindow("lower")
+        self.context = ContextNotes()
+        self.song, self.window, self.accent = "", None, "FF4A90D9"
+
+    @property
+    def controls(self) -> list:
+        return self.upper.controls + self.lower.controls
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -350,47 +531,53 @@ class PlaybackScreen:
             if self.controls:
                 self.hide("the full-screen music screen was left or the music stopped")
             return
-        if not self.controls or song != self.song:
-            plugin = self.plugin_loader()
-            self.stories = build_stories(plugin, now)
-            if not self.stories:
-                if self.controls:
-                    self.hide("neither a station nor a mix plays")
-                return
-            first = not self.controls
-            if first:
-                try:
-                    self.accent = plugin.skin_highlight()[0]
-                except Exception:
-                    pass
-            self.song = song
-            self.show(0, now, "shown" if first else "a new song")
-        elif now - self.shown_ts >= ROTATE_SECONDS:
-            self.stories = build_stories(self.plugin_loader(), now)  # the station may have moved on meanwhile
-            if not self.stories:
+        first, new_song = not self.controls, song != self.song
+        upper_due = first or new_song or (now - self.upper.shown_ts >= UPPER_SECONDS
+                                          and now - self.lower.shown_ts >= QUIET_SECONDS)
+        lower_due = (first or now - self.lower.shown_ts >= LOWER_SECONDS
+                     or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
+        if not upper_due and not lower_due:
+            return
+        plugin = self.plugin_loader()
+        upper, lower = build_pages(plugin, now, self.context)
+        if not upper:
+            if self.controls:
                 self.hide("neither a station nor a mix plays")
-                return
-            kinds = [item["kind"] for item in self.stories]
-            index = kinds.index(self.current) if self.current in kinds else -1
-            self.show((index + 1) % len(self.stories), now, "rotated")
+            return
+        if first:
+            try:
+                self.accent = plugin.skin_highlight()[0]
+            except Exception:
+                pass
+        self.song = song
+        if upper_due:
+            kinds = [item["kind"] for item in upper]
+            if first or new_song:
+                index = 0
+            else:
+                index = (kinds.index(self.upper.kind) + 1) % len(upper) if self.upper.kind in kinds else 0
+            self.show(self.upper, upper, index, now, "a new song" if new_song and not first else "")
+        # the window below waits while the one above has just changed (never both at once), except at the start
+        if lower_due and (first or now - self.upper.shown_ts >= QUIET_SECONDS or not lower):
+            kinds = [item["kind"] for item in lower]
+            index = (kinds.index(self.lower.kind) + 1) % len(lower) if self.lower.kind in kinds and not first else 0
+            self.show(self.lower, lower, index, now)
 
-    def show(self, index: int, now: float, why: str) -> None:
-        new = self.stories[index]["kind"]
-        if self.controls and self.current:  # the story in front moves down into the feed
-            self.earlier = [self.current] + self.earlier
-        present = {item["kind"] for item in self.stories}
-        self.earlier = [kind for number, kind in enumerate(self.earlier)
-                        if kind != new and kind in present and kind not in self.earlier[:number]][:EARLIER]
-        self.remove()
-        self.front, self.shown_ts, self.current = index, now, new
+    def show(self, window: PageWindow, pages: list[dict], index: int, now: float, why: str = "") -> None:
+        self.remove(window)
+        window.pages, window.shown_ts = pages, now
+        if not pages:
+            window.kind, window.index = "", 0
+            return
+        window.kind, window.index = pages[index]["kind"], index
         # One Window object for as long as the controls are there: Kodi removes controls only through the object
         # that added them (removed through another one, they stayed on the screen in the prototype's first test).
-        window = self.window = self.window or xbmcgui.Window(VISUALISATION_WINDOW)
-        width = window.getWidth() or 1920
-        by_kind = {item["kind"]: item for item in self.stories}
-        earlier = [by_kind[kind] for kind in self.earlier]  # as they are now: a new song changes them too
-        specs = feed_layout(width, self.stories[index], earlier)
-        controls, texts, animated = [], [], []
+        kodi_window = self.window = self.window or xbmcgui.Window(VISUALISATION_WINDOW)
+        width = kodi_window.getWidth() or 1920
+        image = pages[index].get("image") or (xbmc.getInfoLabel("MusicPlayer.Cover") if window.which == "upper"
+                                              else "")
+        specs = window_layout(width, window.which, pages[index], index, len(pages), image)
+        controls, texts = [], []
         for spec in specs:
             color = self.accent if spec.get("color") == "accent" else spec.get("color")
             if spec["type"] == "image":  # Kodi takes no colorDiffuse=None: a picture is passed without one
@@ -399,38 +586,36 @@ class PlaybackScreen:
                                                aspectRatio=spec.get("aspect", 0), **tint)
             elif spec["type"] == "label":
                 control = xbmcgui.ControlLabel(spec["x"], spec["y"], spec["w"], spec["h"], spec["text"],
-                                               font=spec["font"], textColor=color)
+                                               font=spec["font"], textColor=color, alignment=spec.get("align", 0))
             else:
                 control = xbmcgui.ControlTextBox(spec["x"], spec["y"], spec["w"], spec["h"], font=spec["font"],
                                                  textColor=color)
                 texts.append((control, spec["text"]))
             controls.append(control)
-            if spec.get("front"):
-                animated.append(control)
-        window.addControls(controls)
+        kodi_window.addControls(controls)
         for control, text in texts:
             control.setText(text)
-        for control in animated:
+        for control in controls[2:]:  # the page fades in; the window itself stays
             control.setAnimations(FADE_IN)
             control.setVisible(False)
             control.setVisible(True)
-        self.controls = controls
-        front = self.stories[index]
-        log_general(f"Playback screen {why}: story {index + 1} of {len(self.stories)}, {front['kind']} "
-                    f"{front['title']!r}" + (f"; earlier: {', '.join(repr(item['title']) for item in earlier)}"
-                                             if earlier else "") + f"; {len(controls)} controls, width {width}.")
+        window.controls = controls
+        log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
+                    f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
+                    f"{pages[index]['title']!r}" + (f", {why}" if why else "") + f"; {len(controls)} controls.")
 
-    def remove(self) -> None:
-        if not self.controls:
-            return
-        try:
-            self.window.removeControls(self.controls)
-        except Exception as exc:  # Kodi unloads the window when it is left: its controls are gone with it
-            log_general(f"Playback screen: the controls were gone already ({exc}).", xbmc.LOGWARNING)
-        self.controls = []
+    def remove(self, window: PageWindow | None = None) -> None:
+        for each in [window] if window else [self.upper, self.lower]:
+            if not each.controls:
+                continue
+            try:
+                self.window.removeControls(each.controls)
+            except Exception as exc:  # Kodi unloads the window when it is left: its controls are gone with it
+                log_general(f"Playback screen: the controls were gone already ({exc}).", xbmc.LOGWARNING)
+            each.controls = []
 
     def hide(self, why: str) -> None:
         self.remove()
         self.window = None  # a new one next time: Kodi may have made the window anew meanwhile
-        self.stories, self.earlier, self.song, self.current = [], [], "", ""
+        self.upper, self.lower, self.song = PageWindow("upper"), PageWindow("lower"), ""
         log_general(f"Playback screen hidden: {why}.")
