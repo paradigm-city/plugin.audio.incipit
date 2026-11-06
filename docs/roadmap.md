@@ -330,7 +330,8 @@ took out (the "Turned down" story goes). The concept:
 The listener's answers (2026-11-06): the suggestions go in the window below, and into a Suggestions folder, which
 needs a workflow of its own (what gets there and how, how it is processed, how the listener edits it); pages turn
 every 15 s above and every 60 s below (settings later); the context notes are written when the screen is first
-shown for a station or mix, the cheaper way. Built the same day: the two windows, a page at a time with dots, fixed
+shown for a station or mix, the cheaper way. Built the same day: the two windows, a page at a time with dots (drawn
+as pictures, `tools/make_dot.py`, tinted: the listener's wish, as characters they need a font that has them), fixed
 heights so the one below stays put, never both changing within 5 s; the window above starts again with each song;
 the window below shows Claude's notes (background, era, scene: one request per station or mix, in a thread of its
 own, kept in `playback_context.json`; a favourite station keeps its notes), the station's journey (picked song,
