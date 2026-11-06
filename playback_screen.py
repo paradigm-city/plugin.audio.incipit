@@ -44,11 +44,12 @@ TITLE_CHARS, SMALL_CHARS, BODY_CHARS = 32, 44, 60  # about as many characters as
 UPPER_BODY_LINES, LOWER_BODY_LINES = 4, 3
 CARD = "E6101318"
 TEXT, TEXT_BODY, TEXT_META = "FFFFFFFF", "E0FFFFFF", "99FFFFFF"
-ALIGN_RIGHT = 1  # XBFONT_RIGHT
+DOT, DOT_STEP = 12, 22  # the page dots: size and distance
 FADE_IN = [("visible", "effect=fade start=0 end=100 time=500")]
 
-WHITE = os.path.join(xbmcaddon.Addon().getAddonInfo("path"), "resources", "skins", "Default", "media",
-                     "musicip-white.png")
+MEDIA = os.path.join(xbmcaddon.Addon().getAddonInfo("path"), "resources", "skins", "Default", "media")
+WHITE = os.path.join(MEDIA, "musicip-white.png")
+DOT_IMAGE = os.path.join(MEDIA, "incipit-dot.png")  # tools/make_dot.py
 
 
 def page(kind: str, kicker: str, title: str, body: str = "", meta: str = "", image: str = "") -> dict:
@@ -443,8 +444,14 @@ class ContextNotes:
 
 # --- The windows ---------------------------------------------------------------------------------------------------
 
-def dots(index: int, count: int) -> str:
-    return " ".join("●" if number == index else "○" for number in range(count)) if count > 1 else ""
+def dots(right: int, y: int, index: int, count: int) -> list[dict]:
+    """A dot per page, right-aligned, the shown one in the highlight colour: pictures (incipit-dot.png, tinted), so no
+    font needs the characters."""
+    if count < 2:
+        return []
+    left = right - (count - 1) * DOT_STEP - DOT
+    return [{"type": "image", "x": left + number * DOT_STEP, "y": y, "w": DOT, "h": DOT, "file": DOT_IMAGE,
+             "color": "accent" if number == index else TEXT_META, "dot": True} for number in range(count)]
 
 
 def upper_height() -> int:
@@ -476,9 +483,7 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     cy += PAD
     specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
                   "color": "accent", "text": f"[B]{item['kicker'].upper()}[/B]"})
-    if count > 1:
-        specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
-                      "color": TEXT_META, "text": dots(index, count), "align": ALIGN_RIGHT})
+    specs += dots(x + w - PAD, cy + (LINE["kicker"] - DOT) // 2, index, count)
     cy += LINE["kicker"]
     font, line, chars = ("title", LINE["title"], TITLE_CHARS) if upper else ("small", LINE["small"], SMALL_CHARS)
     title = shorten(item["title"], 2 * chars)
@@ -586,7 +591,7 @@ class PlaybackScreen:
                                                aspectRatio=spec.get("aspect", 0), **tint)
             elif spec["type"] == "label":
                 control = xbmcgui.ControlLabel(spec["x"], spec["y"], spec["w"], spec["h"], spec["text"],
-                                               font=spec["font"], textColor=color, alignment=spec.get("align", 0))
+                                               font=spec["font"], textColor=color)
             else:
                 control = xbmcgui.ControlTextBox(spec["x"], spec["y"], spec["w"], spec["h"], font=spec["font"],
                                                  textColor=color)
