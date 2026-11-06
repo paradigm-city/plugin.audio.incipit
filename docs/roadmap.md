@@ -311,6 +311,22 @@ passed.
 Next: the window properties for skins, the context and suggestions from Claude, a setting to turn it off (and one
 for the pace), and how it looks in Estuary.
 
+Two windows instead of a feed (the listener, 2026-11-06). "Rotating" meant one window whose content changes in
+turn, not cards moving down. And nothing about what the listener will not hear: no songs the checks turned down or
+took out (the "Turned down" story goes). The concept:
+
+- Upper window, "On air": what is played, in turns: the song (cover, title, artist, album, year); why it is here
+  (the AI's description of it, what it shares with the station's or mix's profile, that it passed the checks); the
+  station or mix (name, collage, intent); its sound (the profile in words); what comes next. A new song starts it
+  again with the song.
+- Lower window, "Context": beyond what is played, in turns, at its own slower pace: the cultural background, the
+  era and the scene of the music (written by Claude, kept per station or mix, and per artist where it can be
+  shared); how the station came about and moves (picked song, drift); its refills: from which song, how many
+  songs added, which (what will be heard, not what was left out).
+- The two never change at the same moment; each change is a fade within the window, with a small marker of the
+  turn (dots). Open: where the suggestions go (they are music not in the library, not played, but meant to be heard
+  later), and the pace of each window.
+
 ### Housekeeping
 
 #### I25 · GitHub Actions on Node.js 24
