@@ -19,7 +19,9 @@ NOTES = {"notes": [{"kind": "background", "headline": "Born in Basildon", "text"
                    {"kind": "scene", "headline": "Mute Records", "text": "Daniel Miller's label."}]}
 
 
-class PlaybackScreenTest(SourceTestCase):
+class ScreenCase(SourceTestCase):
+    """A library, a station's mixes, a song playing; the screen and its helpers."""
+
     def setUp(self):
         super().setUp()
         self.clock = self.use_clock()
@@ -94,6 +96,8 @@ class PlaybackScreenTest(SourceTestCase):
         state["events"] = state.get("events", []) + [dict(event, ts=int(self.clock.now))]
         main.save_radio_state(state)
 
+
+class PlaybackScreenTest(ScreenCase):
     def test_nothing_outside_the_full_screen_music_screen(self):
         self.start_station()
         self.tick()
@@ -254,6 +258,83 @@ class PlaybackScreenTest(SourceTestCase):
             self.next_lower()
         self.assertEqual(self.kicker("lower"), "[B]THE STATION'S JOURNEY[/B]")
         self.assertEqual(self.asked, [])
+
+
+class LibraryTextTest(ScreenCase):
+    BIO = ("Depeche Mode are an English electronic band formed in Basildon in 1980. " * 3
+           + "\n\nShort second paragraph.\nAnd a third one."
+           + "\n\n" + "A very long paragraph about the later years, sentence after sentence. " * 6)
+
+    def setUp(self):
+        super().setUp()
+        kodi.info_labels.update({"MusicPlayer.Property(Artist_Description)": self.BIO,
+                                 "MusicPlayer.Property(Album_Description)": "Their sixth album."})
+
+    def test_the_descriptions_come_first_below_in_parts_that_fit(self):
+        pages = playback_screen.library_pages()
+        artist = [item for item in pages if item["kind"] == "artist"]
+        self.assertGreater(len(artist), 2)
+        self.assertTrue(all(item["title"] == "Artist 1" for item in artist))
+        self.assertEqual(artist[0]["meta"], f"From Kodi's library · 1 of {len(artist)}")
+        lines = playback_screen.LOWER_BODY_LINES + 1
+        self.assertTrue(all(playback_screen.lines_needed(item["body"]) <= lines for item in artist))
+        self.assertIn("Short second paragraph.\nAnd a third one.", [item["body"] for item in artist])  # together
+        self.assertTrue(artist[0]["body"].startswith("Depeche Mode are"))
+        self.assertTrue(all(item["body"].endswith(".") for item in artist))  # at sentences, not mid-sentence
+        album = [item for item in pages if item["kind"] == "album"]
+        self.assertEqual([(item["title"], item["body"], item["meta"]) for item in album],
+                         [("Album (1977)", "Their sixth album.", "From Kodi's library")])
+
+    def test_a_new_song_turns_the_window_below_to_its_artist(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.kicker("lower"), "[B]THE ARTIST[/B]")
+        self.next_lower()
+        self.assertEqual(self.kicker("lower"), "[B]THE ARTIST[/B]")  # its second part
+        self.assertIn("2 of", self.window_texts("lower")[-1])
+        kodi.go_to(1)
+        kodi.info_labels.update({"MusicPlayer.Title": "Song 2", "MusicPlayer.Artist": "Artist 2"})
+        self.tick()
+        self.assertEqual(self.window_texts("upper")[1], "Song 2")
+        self.assertIn("2 of", self.window_texts("lower")[-1])  # not at the same moment
+        for _ in range(playback_screen.QUIET_SECONDS):
+            self.tick()
+        self.assertEqual(self.window_texts("lower")[:2], ["[B]THE ARTIST[/B]", "Artist 2"])
+        self.assertIn("1 of", self.window_texts("lower")[-1])
+
+    def test_a_sentence_too_long_for_a_part_goes_on_in_the_next(self):
+        sentence = "The line-up consisted of " + ", ".join(f"member {n} (keyboards)" for n in range(30)) + "."
+        parts = playback_screen.chunks(sentence, 4)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(" ".join(parts), sentence)  # nothing cut off
+        self.assertTrue(all(playback_screen.lines_needed(part) <= 4 for part in parts))
+
+    def test_the_same_artist_goes_on_where_it_was(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.next_lower()
+        self.assertIn("2 of", self.window_texts("lower")[-1])
+        kodi.go_to(1)
+        kodi.info_labels["MusicPlayer.Title"] = "Song 2"  # the same artist
+        self.tick()
+        for _ in range(playback_screen.QUIET_SECONDS):
+            self.tick()
+        self.assertIn("2 of", self.window_texts("lower")[-1])
+
+    def test_without_descriptions_a_new_song_leaves_the_window_below_alone(self):
+        kodi.info_labels.update({"MusicPlayer.Property(Artist_Description)": "",
+                                 "MusicPlayer.Property(Album_Description)": ""})
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        shown = self.screen.lower.shown_ts
+        kodi.go_to(1)
+        self.tick()
+        for _ in range(playback_screen.QUIET_SECONDS + 1):
+            self.tick()
+        self.assertEqual(self.screen.lower.shown_ts, shown)
 
 
 class LayoutTest(SourceTestCase):
