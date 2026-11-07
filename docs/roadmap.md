@@ -337,6 +337,13 @@ the window below shows Claude's notes (background, era, scene: one request per s
 own, kept in `playback_context.json`; a favourite station keeps its notes), the station's journey (picked song,
 drift) and its last refill (what was added), a mix's story. "Turned down" is gone.
 
+The window below also shows the artist's and the album's description from Kodi's library (the listener, 2026-11-07;
+`MusicPlayer.Property(Artist_Description)` and `Album_Description`), first among its pages. A long one comes in parts
+that fit the window, split at its paragraphs (short ones share a part; a long paragraph at its sentences, a long
+sentence at a word: nothing is cut off), each part a page ("From Kodi's library · 2 of 5"). A new artist turns the
+window to its description, a few seconds after the window above changed; the same artist's next song goes on where
+it was. Depeche Mode's description in this library (3,676 characters) makes 22 parts, 22 minutes at a page a minute.
+
 Suggestions workflow, a draft to settle with the listener:
 
 1. What gets there: Claude proposes artists and albums for a station or mix, "would fit" or "could fit", each with
