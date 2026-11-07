@@ -8,8 +8,10 @@ always. Each window shows one page at a time and turns to the next in place (a f
 - "On air", above: what is played. The song, why it is here (what the checks know of it), the station or mix, its
   sound, what comes next. A new song starts it again with the song; then it turns every UPPER_SECONDS.
 - "Context", below: beyond what is played, slower (LOWER_SECONDS) and never at the same moment as the one above.
-  The music's background, era and scene, written by Claude when the screen is first shown for a station or mix
-  (the listener's choice: only when it is looked at) and kept with it; how the station came about and moved; its
+  The artist's and the album's description from Kodi's library, a long one in parts at its paragraphs (a new song
+  turns the window to a new artist, a few seconds after the one above); the music's background, era and scene,
+  written by Claude when the screen is first shown for a station or mix (the listener's choice: only when it is
+  looked at) and kept with it; how the station came about and moved; its
   refills; a mix's history.
 
 Nothing about what the listener won't hear: no songs the checks turned down or took out (the listener, 2026-11-06).
@@ -33,7 +35,7 @@ VISUALISATION_WINDOW = 12006  # Kodi's full-screen music screen (WINDOW_VISUALIS
 UPPER_SECONDS, LOWER_SECONDS = 15, 60  # how long a page stays (a setting later)
 QUIET_SECONDS = 5  # the windows don't change within this time of each other
 UPPER_ORDER = ("song", "judgement", "source", "sound", "up_next")
-LOWER_ORDER = ("background", "era", "scene", "journey", "refills", "history")
+LOWER_ORDER = ("artist", "album", "background", "era", "scene", "journey", "refills", "history")
 
 # The look, in the skin's coordinates (1920 x 1080 for most skins; the column is laid out from the window's width).
 COLUMN_WIDTH, MARGIN, TOP, GAP, PAD = 600, 60, 130, 18, 28  # TOP: below the clock most skins show
@@ -294,6 +296,67 @@ def mix_pages(plugin, cache_path: str) -> tuple[list[dict], list[dict]]:
     return upper, lower
 
 
+def lines_needed(text: str, chars: int = BODY_CHARS) -> int:
+    return sum(max(1, -(-len(line) // chars)) for line in str(text or "").splitlines())
+
+
+def chunks(text: str, lines: int) -> list[str]:
+    """A long text in parts that fit the window below (lines of it), split at its paragraphs; paragraphs that fit
+    together share a part, a paragraph too long for one is split at its sentences (a sentence too long, at a word)."""
+    text = str(text or "").replace("[CR]", "\n").replace("\r", "")
+    pieces: list[str] = []
+    for paragraph in (part.strip() for part in re.split(r"\n\s*\n|\n", text)):
+        if not paragraph:
+            continue
+        if lines_needed(paragraph) <= lines:
+            pieces.append(paragraph)
+            continue
+        current = ""
+        for sentence in re.split(r"(?<=[.!?])\s+", paragraph):
+            # a sentence too long for one part goes on in the next, at a word: nothing is cut off
+            for word in [sentence] if lines_needed(sentence) <= lines else sentence.split(" "):
+                joined = f"{current} {word}".strip()
+                if current and lines_needed(joined) > lines:
+                    pieces.append(current)
+                    joined = word
+                current = joined
+        if current:
+            pieces.append(current)
+    parts: list[str] = []
+    for piece in pieces:  # short paragraphs together, as long as they fit
+        if parts and lines_needed(f"{parts[-1]}\n{piece}") <= lines:
+            parts[-1] = f"{parts[-1]}\n{piece}"
+        else:
+            parts.append(piece)
+    return parts
+
+
+def library_pages() -> list[dict]:
+    """The artist's and the album's description from Kodi's library (what the scrapers brought), in parts that fit
+    the window below."""
+    label = xbmc.getInfoLabel
+    album = label("MusicPlayer.Album")
+    year = label("MusicPlayer.Year")
+    pages = []
+    for kind, kicker, title, text in (
+            ("artist", "The artist", label("MusicPlayer.Artist"), label("MusicPlayer.Property(Artist_Description)")),
+            ("album", "The album", f"{album} ({year})" if album and year else album,
+             label("MusicPlayer.Property(Album_Description)"))):
+        if not title or not text.strip():
+            continue
+        body_lines = LOWER_BODY_LINES + (1 if len(title) <= SMALL_CHARS else 0)
+        parts = chunks(text, body_lines)
+        for number, part in enumerate(parts, start=1):
+            meta = "From Kodi's library" + (f" · {number} of {len(parts)}" if len(parts) > 1 else "")
+            pages.append(dict(page(kind, kicker, title, part, meta), part=number))
+    return pages
+
+
+def page_key(item: dict) -> str:
+    """Tells pages apart: their kind, and which part of a long text."""
+    return f"{item['kind']}:{item.get('part', 0)}"
+
+
 def playing_source(plugin) -> tuple[str, object]:
     """("station", its state), ("mix", its cache path), or ("", None) when neither plays."""
     if plugin.radio_phase() == "playing":
@@ -309,6 +372,7 @@ def build_pages(plugin, now: float, context: "ContextNotes | None" = None) -> tu
         return [], []
     upper, lower = station_pages(plugin, source, now) if kind == "station" else mix_pages(plugin, source)
     upper = [song_page()] + upper + [up_next_page()]
+    lower = library_pages() + lower
     if context:
         lower = context.pages(plugin, kind, source) + lower
     upper = sorted((item for item in upper if item), key=lambda item: UPPER_ORDER.index(item["kind"]))
@@ -520,6 +584,8 @@ class PlaybackScreen:
         self.upper, self.lower = PageWindow("upper"), PageWindow("lower")
         self.context = ContextNotes()
         self.song, self.window, self.accent = "", None, "FF4A90D9"
+        self.lower_restart = False
+        self.lower_about: tuple = ()  # the artist or album whose description is below
 
     @property
     def controls(self) -> list:
@@ -537,9 +603,11 @@ class PlaybackScreen:
                 self.hide("the full-screen music screen was left or the music stopped")
             return
         first, new_song = not self.controls, song != self.song
+        if new_song and not first:
+            self.lower_restart = True  # the window below turns to the new song's artist, once the one above has
         upper_due = first or new_song or (now - self.upper.shown_ts >= UPPER_SECONDS
                                           and now - self.lower.shown_ts >= QUIET_SECONDS)
-        lower_due = (first or now - self.lower.shown_ts >= LOWER_SECONDS
+        lower_due = (first or self.lower_restart or now - self.lower.shown_ts >= LOWER_SECONDS
                      or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
         if not upper_due and not lower_due:
             return
@@ -556,17 +624,28 @@ class PlaybackScreen:
                 pass
         self.song = song
         if upper_due:
-            kinds = [item["kind"] for item in upper]
-            if first or new_song:
-                index = 0
-            else:
-                index = (kinds.index(self.upper.kind) + 1) % len(upper) if self.upper.kind in kinds else 0
-            self.show(self.upper, upper, index, now, "a new song" if new_song and not first else "")
+            self.show(self.upper, upper, 0 if first or new_song else self.next_index(self.upper, upper), now,
+                      "a new song" if new_song and not first else "")
         # the window below waits while the one above has just changed (never both at once), except at the start
         if lower_due and (first or now - self.upper.shown_ts >= QUIET_SECONDS or not lower):
-            kinds = [item["kind"] for item in lower]
-            index = (kinds.index(self.lower.kind) + 1) % len(lower) if self.lower.kind in kinds and not first else 0
-            self.show(self.lower, lower, index, now)
+            # a new artist starts again with its description; the same artist's goes on where it was
+            restart = (self.lower_restart and lower and lower[0]["kind"] in ("artist", "album")
+                       and (lower[0]["kind"], lower[0]["title"]) != self.lower_about)
+            self.lower_restart = False
+            if first or restart:
+                index = 0
+            elif now - self.lower.shown_ts < LOWER_SECONDS and self.lower.controls:
+                return  # a new song, but nothing of it to show below: the page stays its time
+            else:
+                index = self.next_index(self.lower, lower)
+            self.show(self.lower, lower, index, now, "a new artist" if restart else "")
+            if lower and lower[index]["kind"] in ("artist", "album"):
+                self.lower_about = (lower[index]["kind"], lower[index]["title"])
+
+    @staticmethod
+    def next_index(window: PageWindow, pages: list[dict]) -> int:
+        keys = [page_key(item) for item in pages]
+        return (keys.index(window.kind) + 1) % len(pages) if window.kind in keys else 0
 
     def show(self, window: PageWindow, pages: list[dict], index: int, now: float, why: str = "") -> None:
         self.remove(window)
@@ -574,7 +653,7 @@ class PlaybackScreen:
         if not pages:
             window.kind, window.index = "", 0
             return
-        window.kind, window.index = pages[index]["kind"], index
+        window.kind, window.index = page_key(pages[index]), index
         # One Window object for as long as the controls are there: Kodi removes controls only through the object
         # that added them (removed through another one, they stayed on the screen in the prototype's first test).
         kodi_window = self.window = self.window or xbmcgui.Window(VISUALISATION_WINDOW)
@@ -623,4 +702,5 @@ class PlaybackScreen:
         self.remove()
         self.window = None  # a new one next time: Kodi may have made the window anew meanwhile
         self.upper, self.lower, self.song = PageWindow("upper"), PageWindow("lower"), ""
+        self.lower_restart, self.lower_about = False, ()
         log_general(f"Playback screen hidden: {why}.")
