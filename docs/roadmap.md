@@ -64,7 +64,8 @@ emotional intent (variety 9, Character off, Intent Emotional).
 
 Factory recipes come with the add-on, the listener's own are saved from any mix, station or favourite ("Save as
 recipe...", without the seed). A recipe can be applied to an existing mix (rework: narrow down with the new
-checks, then fill back with "More like this"; or remake from the seed, I3) or to a station (from its next refill).
+checks, then fill back with "More like this"; or remake from the seed, I3) or to a station (at once, as any
+change of its settings since 2026-11-20).
 Five decisions are still open; see the concept.
 
 ### Radio

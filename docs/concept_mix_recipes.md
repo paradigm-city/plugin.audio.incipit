@@ -76,7 +76,8 @@ A starter set, to be tuned by listening:
 
 ## Applying a recipe to a station
 
-- The station takes the recipe's values; they apply **from the next refill**, and the queued songs stay.
+- The station takes the recipe's values; they apply **at once**, as any change of a playing station's settings
+  does since 2026-11-20 (concept_radio_mode.md): the songs still to come are chosen anew.
 - A new perspective: what the station is about is stated again at the next refill; a favourite drops its saved
   description, as it does today with a new perspective (F44).
 - The station's name stays. The station information notes the change ("14:02 Recipe 'Wide emotional' applied").
