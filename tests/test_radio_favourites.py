@@ -412,6 +412,42 @@ class FavouriteStationsTest(RadioBase):
         self.assertEqual((self.favourites()[0]["perspective"], self.radio()["settings"]["perspective"]), (4, 4))
         self.assertEqual(main.favourite_perspective_label(self.favourites()[0]), "Functional")
 
+    def test_a_playing_favourite_follows_a_changed_setting_at_once(self):
+        kodi.settings["log_radio"] = "true"
+        self.save_playing_station()
+        favourite_id = self.favourites()[0]["id"]
+        self.tick()
+        queued = self.files()
+        fresh = [song for song in SONGS if song not in queued][:6]
+        self.source.set_mix(queued[0], fresh)
+        kodi.respond("select", 0)  # Variety
+        kodi.respond("numeric", "7")
+        self.run_plugin(action="radio_favourite_settings", id=favourite_id)
+        radio = self.tick()  # no checks here: the refill comes at once, with the new variety
+        self.assertEqual(self.source.mix_requests()[-1]["variety"], "7")
+        self.assertEqual(self.files(), queued[:1] + fresh)  # the songs chosen with variety 0 left
+        self.assertEqual(kodi.playlist_files(), self.files())
+        event = next(event for event in radio["events"] if event["kind"] == "settings_changed")
+        self.assertEqual((event["changes"], event["outdated"]), (["Variety: 0 » 7"], len(queued) - 1))
+        self.assertIn("Source: sound engine, variety 7", main.build_radio_overview(radio, radio["events"]))
+        self.assertIn("(a favourite; its own: variety, the rest Radio's): Variety: 0 » 7.", kodi.log_text())
+
+    def test_a_favourites_change_is_not_lost_when_a_tick_saves_the_state_meanwhile(self):
+        self.save_playing_station()
+        favourite_id = self.favourites()[0]["id"]
+        self.tick()
+        earlier = self.radio()  # as a tick loaded it, before the change
+        kodi.respond("select", 1)  # Focused, after Off
+        self.run_plugin(action="radio_favourite_setting", id=favourite_id, setting="openness")
+        main.save_radio_state(earlier)  # the tick saves what it loaded: the plugin's write is undone (F59)
+        radio = self.tick()
+        self.assertEqual(radio["settings"]["openness"], 0)  # read from the favourite
+        self.assertEqual(radio["applied_settings"]["openness"], 0)
+        self.assertTrue(any(event["kind"] == "settings_changed" for event in radio["events"]))
+
+    def files(self):
+        return [entry["file"] for entry in self.radio()["queue"]]
+
     def test_older_favourites_follow_the_global_settings(self):
         main.save_radio_favourites([{"id": "old", "name": "Old", "seed": SONGS_FIRST}])
         kodi.settings["mix_assist_station_strictness"] = "4"
