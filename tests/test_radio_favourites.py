@@ -376,6 +376,49 @@ class FavouriteStationsTest(RadioBase):
         self.assertIn("Radio mode: favourite '1. Night Drive' starts; its last 1 start(s) opened with ['Artist 11 - Song 11']",
                       kodi.log_text())
 
+    def test_with_vary_first_song_off_a_favourite_opens_with_its_picked_song(self):
+        seed = SONGS[10]
+        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed, "vary_opener": False,
+                                     "recent_openers": [{"file": seed, "label": "a"}]}])
+        self.assertEqual(self.play_favourite(), seed)
+        self.assertEqual(self.play_favourite(), seed)  # every time
+        self.assertEqual(self.openers(), [seed])  # still noted, for when it is turned on again
+        self.assertNotIn("left_out_openers", self.radio()["events"][0])
+
+    def test_a_new_favourite_takes_radios_value_and_keeps_it(self):
+        kodi.settings["radio_vary_opener"] = "false"
+        seed = self.save_playing_station()
+        self.assertIs(self.favourites()[0]["vary_opener"], False)
+        kodi.settings["radio_vary_opener"] = "true"  # Radio's value changes later: the favourite keeps its own
+        self.run_plugin(action="radio_stop")
+        self.assertEqual(self.play_favourite(self.favourites()[0]["id"]), seed)
+
+    def test_a_favourite_without_its_own_value_follows_radios(self):
+        seed = SONGS[10]
+        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed,  # saved before the setting
+                                     "recent_openers": [{"file": seed, "label": "a"}]}])
+        kodi.settings["radio_vary_opener"] = "false"
+        self.assertEqual(self.play_favourite(), seed)
+        kodi.settings["radio_vary_opener"] = "true"
+        self.assertEqual(self.play_favourite(), SONGS[11])
+
+    def test_vary_first_song_in_the_station_settings(self):
+        kodi.settings["log_radio"] = "true"
+        main.save_radio_favourites([{"id": "f1", "number": 1, "name": "Night Drive", "seed": SONGS[10]}])
+        kodi.respond("select", 6, 0)  # Vary first song -> Off
+        self.run_plugin(action="radio_favourite_settings", id="f1")
+        _method, (heading, options), _kwargs = kodi.dialogs("select")[-1]
+        self.assertEqual(heading, "Vary first song of 1. Night Drive")
+        self.assertEqual(options, ["Off: it always opens with its picked song",
+                                   "On: not with a song one of its last 3 starts opened with"])
+        self.assertIs(self.favourites()[0]["vary_opener"], False)
+        self.assertIn("Vary first song: off", [line for line, _key in main.favourite_setting_lines(self.favourites()[0])])
+        self.assertIn("'1. Night Drive' always opens with its picked song from its next start on.", kodi.log_text())
+        self.run_plugin(action="radio_favourite_info", id="f1")
+        overview = kodi.windows[-1].properties["text"]
+        self.assertIn("Vary first song: off", overview)
+        self.assertIn("It always opens with its picked song", overview)
+
     def test_the_favourites_information_lists_its_recent_openers(self):
         main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": SONGS[10],
                                      "recent_openers": [{"file": SONGS[10], "label": "A - One"},
@@ -424,7 +467,8 @@ class FavouriteStationsTest(RadioBase):
         favourite = self.favourites()[0]
         self.assertEqual((favourite["openness"], favourite["drift"]), (3, 2))
         self.assertEqual(self.radio()["settings"], {"variety": 0, "rejectsize": 0, "openness": 3, "drift": 2,
-                                                    "perspective": 0, "borderline": False})
+                                                    "perspective": 0, "borderline": False,
+                                                    "vary_opener": True})
 
     def test_a_favourite_keeps_its_own_variety_artist_rule_and_borderline(self):
         kodi.settings.update(radio_variety="5", radio_reject_size="4", radio_intent_borderline="true",
@@ -447,7 +491,7 @@ class FavouriteStationsTest(RadioBase):
         _method, (heading, lines), _kwargs = kodi.dialogs("select")[0]
         self.assertEqual(heading, f"Settings of 1. {self.favourites()[0]['name']}")
         self.assertEqual(lines, ["Variety: 0", "Artists: may repeat", "Character: Balanced", "Drift: Drift slowly",
-                                 "Intent: Mixed", "Accept borderline: off"])
+                                 "Intent: Mixed", "Accept borderline: off", "Vary first song: on"])
         self.assertEqual(self.favourites()[0]["variety"], 7)
         self.assertEqual(self.radio()["settings"]["variety"], 7)  # the playing favourite follows
         kodi.respond("select", 5, 1)  # Accept borderline -> On
