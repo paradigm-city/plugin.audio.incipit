@@ -1725,7 +1725,9 @@ def apply_radio_start_check(state: dict, plugin, position: int, result: dict) ->
         if plugin.normalize_track_identity(str(entry["file"])) in fitting:
             entry["checked"] = True
             continue
-        if index <= protected or index == 0:  # the playing song (and perhaps the next), or the picked song
+        # The playing song (and perhaps the next), or the song the station opened with (the picked song, or for a
+        # favourite one near it: main.recent_openers).
+        if index <= protected or index == 0:
             continue
         try:
             execute_jsonrpc("Playlist.Remove", {"playlistid": 0, "position": index})
