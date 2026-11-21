@@ -1191,9 +1191,10 @@ RADIO_CHECK_SIZE = 75            # candidates per checked refill (MusicIP's maxi
 RADIO_START_KEEP_NEXT_SECONDS = 30  # the start check leaves the next song alone when the playing one ends sooner
 
 # One AI Mix Assist check at a time, in a background thread; the radio tick applies its result. "stop" (an Event)
-# asks it to end at its next step, when the station it was made for has gone (stop_stale_radio_check).
+# asks it to end at its next step, when the station it was made for has gone (stop_stale_radio_check) or its
+# settings changed ("outdated": its result is dropped, follow_station_settings).
 RADIO_CHECK: dict = {"thread": None, "station": 0, "kind": "", "result": None, "fallback": [], "seed": "",
-                     "superseded": False, "stop": None}
+                     "superseded": False, "stop": None, "outdated": False}
 
 
 class RadioCheckStopped(Exception):
@@ -1384,18 +1385,24 @@ def run_radio_tick() -> None:
 
     plugin = load_plugin_module()
     assisted = radio_mix_assist_enabled(plugin)
+    follow_station_settings(state, plugin, position, assisted)
     if assisted:
         apply_radio_check(state, plugin, position)
         keep_radio_from_running_dry(state, plugin, position)
         if not state.get("start_checked") and not radio_check_busy():
             state["start_checked"] = True
             start_radio_start_check(state, plugin)
+    else:
+        drop_check_left_over()
 
-    remaining = len(state["queue"]) - position - 1 if position >= 0 else len(state["queue"])
+    # Songs chosen with old settings play while new ones are chosen, but don't count as to come (they leave then).
+    remaining = coming_song_count(state, position)
+    outdated = sum(1 for entry in state["queue"] if entry.get("outdated"))
     threshold = RADIO_CHECKED_THRESHOLD if assisted else RADIO_REFILL_THRESHOLD
     next_refill = int(state.get("next_refill_ts") or 0)
     log_radio_tick(
-        f"position {position} of {len(state['queue'])} queued, {remaining} to come (refill below {threshold}); "
+        f"position {position} of {len(state['queue'])} queued, {remaining} to come (refill below {threshold})"
+        + (f", {outdated} chosen with the old settings until new ones are ready" if outdated else "") + "; "
         f"checks {'on' if assisted else 'off'}; "
         + (f"{RADIO_CHECK['kind']} check {'running' if radio_check_running() else 'done, waiting to be applied'}; "
            if radio_check_busy() else "no check running; ")
@@ -1475,7 +1482,7 @@ def start_radio_check(state: dict, kind: str, job, fallback=(), seed: str = "") 
             RADIO_CHECK["result"] = {"error": exc}
 
     RADIO_CHECK.update(station=radio_station_id(state), kind=kind, result=None, fallback=list(fallback), seed=seed,
-                       superseded=False, started=time.time(), stop=stop)
+                       superseded=False, started=time.time(), stop=stop, outdated=False)
     RADIO_CHECK["thread"] = threading.Thread(target=run, daemon=True)
     RADIO_CHECK["thread"].start()
     log_radio(f"Radio mode: {kind} check started in the background (seed {seed!r}, {len(fallback)} unchecked song(s) "
@@ -1498,6 +1505,171 @@ def stop_stale_radio_check(state: dict) -> None:
               f"{seconds:.0f} s) was made for "
               + ("an earlier station" if phase == "playing" else f"a station that has ended (radio {phase})")
               + "; stopping it at its next step (the AI request under way finishes first).")
+
+
+# --- A playing station follows its settings at once (the listener's wish, 2026-11-20) --------------------------
+# Before, a change applied from the station's next refill (songs per refill: from the next station), so the songs
+# already queued, up to two refills' worth, still came from the old settings; and a favourite's change could be lost
+# (F59). Now each tick compares what the station's songs are chosen with (main.station_settings_now) with what it
+# last followed ("applied_settings"). On a change, a check under way is stopped and its result dropped, and the songs
+# still to come are marked "outdated": they play on until songs chosen with the new settings are there (a refill
+# starts at once, as they don't count as to come), then leave the playlist (drop_outdated_songs). Before the check of
+# the first songs is done, that check runs again with the new settings instead. Songs per refill alone changes no
+# songs: the next refill has the new size.
+
+# The favourites file as last read for the playing favourite: (favourite id, modification stamp, its settings).
+FAVOURITE_READ: dict = {"key": None, "settings": None}
+
+
+def follow_favourite_settings(state: dict, plugin) -> None:
+    """A playing favourite's own settings, read from the favourites (which its "Station settings..." changes) when the
+    file has changed: the plugin also writes them into the radio state, but a tick saving the state at the same time
+    would undo that (F59)."""
+    favourite_id = str(state.get("favourite_id") or "")
+    if not favourite_id:
+        return
+    try:
+        stat = os.stat(plugin.radio_favourites_path())
+    except OSError:
+        return
+    key = (favourite_id, stat.st_mtime_ns, stat.st_size)
+    if FAVOURITE_READ["key"] != key:
+        favourite = plugin.find_radio_favourite(favourite_id=favourite_id)
+        FAVOURITE_READ.update(key=key, settings=plugin.favourite_settings(favourite) if favourite else None)
+    settings = FAVOURITE_READ["settings"]
+    if settings is not None and settings != state.get("settings"):
+        state["settings"] = dict(settings)
+
+
+def follow_station_settings(state: dict, plugin, position: int, assisted: bool) -> bool:
+    """Apply a change of the playing station's settings at once (see above). Returns whether they changed."""
+    follow_favourite_settings(state, plugin)
+    settings = state.get("settings") if isinstance(state.get("settings"), dict) else None
+    now = plugin.station_settings_now(settings, assisted)
+    before = state.get("applied_settings")
+    state["applied_settings"] = now
+    if not isinstance(before, dict):  # a station started before 2026-11-20: from now on
+        return False
+    changes = plugin.station_setting_changes(before, now)
+    if not changes:
+        return False
+    own = sorted(key for key in (settings or {}) if before.get(key) != now.get(key))
+    source = (f"a favourite; its own: {', '.join(own) or 'none of these'}, the rest Radio's" if state.get("favourite_id")
+              else "Radio's settings")
+    log_radio(f"Radio mode: the station's settings changed while it plays ({source}): {'; '.join(changes)}.")
+    if before.get("batch") != now["batch"]:
+        state["batch"] = now["batch"]
+        log_radio(f"Radio mode: songs per refill is {now['batch']} from the next refill on.")
+    choosing = [key for key, _name in plugin.STATION_SETTING_NAMES if key != "batch" and before.get(key) != now[key]]
+    outdated = choose_coming_songs_anew(state, plugin, position, assisted) if choosing else 0
+    add_radio_event(state, "settings_changed", changes=changes, outdated=outdated, **plugin.station_setting_labels(now))
+    state["ui_refresh_requested"] = True  # Station information and the Radio screen show the settings
+    if choosing:
+        try:
+            plugin.notify("Station settings changed: the coming songs are chosen anew.")
+        except Exception:
+            pass
+    return True
+
+
+def outdate_radio_check(state: dict, why: str) -> None:
+    """The check under way (or waiting to be applied) judges with settings that no longer hold: stop it at its next
+    step, drop its result (apply_radio_check). A check of the first songs runs again afterwards."""
+    if not radio_check_busy() or RADIO_CHECK.get("station") != radio_station_id(state):
+        return
+    RADIO_CHECK["outdated"] = True
+    stop = RADIO_CHECK.get("stop")
+    running = radio_check_running()
+    if running and stop is not None:
+        stop.set()
+    if RADIO_CHECK.get("kind") == "start":
+        state["start_checked"] = False
+    seconds = time.time() - float(RADIO_CHECK.get("started") or time.time())
+    log_radio(f"Radio mode: the {RADIO_CHECK.get('kind')} check for {RADIO_CHECK.get('seed')!r} ({seconds:.0f} s) "
+              f"judged with {why}; "
+              + ("stopping it at its next step (the AI request under way finishes first); " if running else "")
+              + "its result will be dropped.")
+
+
+def choose_coming_songs_anew(state: dict, plugin, position: int, assisted: bool) -> int:
+    """The songs still to come were chosen with the old settings: they become "outdated" and the next refill (now)
+    replaces them. Returns how many. Before the check of the first songs is done, it judges them with the new
+    settings instead (0)."""
+    outdate_radio_check(state, "the old settings")
+    if assisted and not state.get("start_checked"):
+        log_radio("Radio mode: the check of the first songs (to come) judges them with the new settings; it takes out "
+                  "what doesn't fit.")
+        return 0
+    queue = state["queue"]
+    playing = position if position >= 0 else int(state.get("current_position") or 0)
+    coming = [entry for index, entry in enumerate(queue) if index > playing and not entry.get("outdated")]
+    for entry in coming:
+        entry["outdated"] = True
+    state["next_refill_ts"] = 0  # at once, also after a failed or empty refill
+    state["refill_seed_offset"] = 0
+    if coming:
+        log_radio(f"Radio mode: the {len(coming)} song(s) still to come were chosen with the old settings; they play on "
+                  f"until songs chosen with the new ones are there, then leave (not the playing song, nor the next one "
+                  f"when the playing song is about to end):")
+        for entry in coming:
+            log_radio(f"Radio mode:   chosen with the old settings: {entry.get('label')!r} ({entry['file']!r})")
+    else:
+        log_radio("Radio mode: no songs to come yet; the next refill is chosen with the new settings.")
+    return len(coming)
+
+
+def coming_song_count(state: dict, position: int) -> int:
+    """Songs to come after the playing one, not counting those chosen with the station's old settings."""
+    queue = state["queue"]
+    coming = queue[position + 1:] if position >= 0 else queue
+    return sum(1 for entry in coming if not entry.get("outdated"))
+
+
+def drop_outdated_songs(state: dict, plugin) -> int:
+    """Songs chosen with the station's new settings are being queued: those chosen with its old ones leave the
+    playlist, except the playing song and the next one when the playing song is about to end (Kodi may have it
+    ready; as for the check of the first songs). They no longer count as seen, so a later refill may bring them back
+    if they fit the new settings. Returns how many left."""
+    queue = state["queue"]
+    if not any(entry.get("outdated") for entry in queue):
+        return 0
+    position = max(player_position(), int(state.get("current_position") or 0))
+    protected = position + (1 if playing_song_seconds_left() < RADIO_START_KEEP_NEXT_SECONDS else 0)
+    removed = []
+    for index in range(len(queue) - 1, -1, -1):
+        entry = queue[index]
+        if not entry.get("outdated"):
+            continue
+        if index <= protected:  # it plays, has played, or is about to: it stays
+            entry.pop("outdated", None)
+            continue
+        try:
+            execute_jsonrpc("Playlist.Remove", {"playlistid": 0, "position": index})
+        except Exception as exc:
+            log_radio(f"Radio mode: removing a song chosen with the old settings failed: {exc}")
+            entry.pop("outdated", None)
+            continue
+        queue.pop(index)
+        removed.insert(0, entry)
+    gone = {plugin.normalize_track_identity(str(entry["file"])) for entry in removed}
+    state["seen"] = [identity for identity in state.get("seen") or [] if identity not in gone]
+    log_radio(f"Radio mode: {len(removed)} song(s) chosen with the old settings leave the playlist (songs up to "
+              f"position {protected} were left alone); {len(queue)} queued now.")
+    for entry in removed:
+        log_radio(f"Radio mode:   taken out: {entry.get('label')!r} ({entry['file']!r})")
+    if removed:
+        add_radio_event(state, "outdated_removed", removed=[str(entry.get("label") or "") for entry in removed])
+    return len(removed)
+
+
+def drop_check_left_over() -> None:
+    """The checks were turned off while one ran: its result is never applied, so drop it once it is there (else the
+    station would wait for it, and never refill: F60)."""
+    if radio_check_running() or RADIO_CHECK.get("result") is None:
+        return
+    kind = RADIO_CHECK.get("kind")
+    RADIO_CHECK.update(thread=None, result=None, fallback=[], seed="", superseded=False, outdated=False)
+    log_radio(f"Radio mode: the checks are off now; the {kind} check's result is dropped.")
 
 
 def start_radio_start_check(state: dict, plugin) -> None:
@@ -1672,11 +1844,17 @@ def apply_radio_check(state: dict, plugin, position: int) -> None:
         return
     kind, result, station = RADIO_CHECK["kind"], RADIO_CHECK["result"], RADIO_CHECK["station"]
     fallback, seed, superseded = RADIO_CHECK["fallback"], RADIO_CHECK["seed"], RADIO_CHECK["superseded"]
-    RADIO_CHECK.update(thread=None, result=None, fallback=[], seed="", superseded=False)
+    outdated = bool(RADIO_CHECK.get("outdated"))
+    RADIO_CHECK.update(thread=None, result=None, fallback=[], seed="", superseded=False, outdated=False)
     log_radio_check_result(kind, result)
     if station != radio_station_id(state):
         log_radio("Radio mode: the check was made for an earlier station; its result is dropped.")
         return  # the station changed meanwhile
+    if outdated:  # nor is what it turned down remembered: it judged with the old settings
+        log_radio(f"Radio mode: the {kind} check was made with the station's old settings; its result is dropped"
+                  + (" (the check of the first songs runs again with the new ones)." if kind == "start" else
+                     " (a refill with the new settings follows)."))
+        return
     if result.get("error") is None:  # what it turned down stays out of the station's later checks
         remember_rejected(state, plugin, result)
         remember_station_intent(state, plugin, result)
@@ -1814,8 +1992,9 @@ def refresh_station_artwork(state: dict) -> bool:
 def refill_seed_entries(state: dict, checked: bool) -> list[dict]:
     """The songs a refill may be seeded from, the first choice first. Checked (AI Mix Assist): the songs that passed
     a check, the last queued first, then the picked song; songs queued unchecked never seed (one that slipped in
-    would take the station's candidates elsewhere). Unchecked: the queued songs, the last first."""
-    queue = [entry for entry in state.get("queue") or [] if entry.get("file")]
+    would take the station's candidates elsewhere). Unchecked: the queued songs, the last first. Songs chosen with
+    the station's old settings never seed (they leave once new ones are chosen)."""
+    queue = [entry for entry in state.get("queue") or [] if entry.get("file") and not entry.get("outdated")]
     if not checked:
         return list(reversed(queue))
     seed = str(state.get("seed") or "")
@@ -1893,7 +2072,7 @@ def refill_radio_queue(state: dict, checked: bool = False) -> int:
         drifting = plugin.get_radio_drift_half_life(settings) > 0
         reference_song = used_seed if drifting else str(state.get("seed") or used_seed)
         reference = state.get("reference") if isinstance(state.get("reference"), dict) else None
-        neighbours = [str(entry["file"]) for entry in queue]
+        neighbours = [str(entry["file"]) for entry in queue if not entry.get("outdated")]  # those that stay
         # Songs the station turned down before aren't judged again (the mixes leave them out already).
         rejected = rejected_songs(state, plugin)
         candidates = [track for track in new_tracks if plugin.normalize_track_identity(track) not in rejected]
@@ -1941,9 +2120,11 @@ def append_radio_tracks(state: dict, plugin, used_seed: str, new_tracks: list[st
                         checked: bool = False) -> int:
     """Queue songs at the end of the station's playlist; they count as seen for the rest of the session. event
     (with its "kind") is recorded for "Station information", with the seed and the songs added. checked: the songs
-    passed AI Mix Assist's check (only those seed later refills)."""
+    passed AI Mix Assist's check (only those seed later refills). Songs chosen with the station's old settings
+    leave first (drop_outdated_songs): these come in their place."""
+    seed_label = radio_song_label(state, used_seed)  # before they leave: the seed may be one of them (a fallback)
+    drop_outdated_songs(state, plugin)
     queue = state["queue"]
-    seed_label = radio_song_label(state, used_seed)
     first_new = len(queue)
     seen = list(state.get("seen") or [])
     # Look songs up in the library: a station's songs are mostly new to the metadata cache (labels need artists).
@@ -3104,7 +3285,7 @@ def reload_settings() -> None:
     log_general(f"Settings changed: the service reads them again. Mixing: size {plugin.get_playlist_size()}, variety "
                 f"{plugin.get_mix_variety()}, no artist repeat within {plugin.get_mix_reject_size()}; Radio: variety "
                 f"{plugin.get_radio_variety()}, no artist repeat within {plugin.get_radio_reject_size()}, "
-                f"{plugin.get_radio_batch_size()} songs per refill (from the next station on). "
+                f"{plugin.get_radio_batch_size()} songs per refill (a playing station follows these at once). "
                 f"Logging: {logs.describe_switches()}.", always=True)
 
 

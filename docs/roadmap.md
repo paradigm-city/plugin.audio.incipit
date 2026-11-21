@@ -64,7 +64,8 @@ emotional intent (variety 9, Character off, Intent Emotional).
 
 Factory recipes come with the add-on, the listener's own are saved from any mix, station or favourite ("Save as
 recipe...", without the seed). A recipe can be applied to an existing mix (rework: narrow down with the new
-checks, then fill back with "More like this"; or remake from the seed, I3) or to a station (from its next refill).
+checks, then fill back with "More like this"; or remake from the seed, I3) or to a station (at once, as any
+change of its settings since 2026-11-20).
 Five decisions are still open; see the concept.
 
 ### Radio
@@ -119,6 +120,31 @@ screen shows the playing song's artist image. A favourite played again replaces 
 new session's first, smaller one (2 × 2). Options: draw the first collages from the queued songs too (the songs to
 come, which the station has chosen), so a new station has artwork from its start; and let a favourite keep its
 fuller pictures until the station's new ones hold as many covers.
+
+#### I48 · Say which setting starves a station or a mix
+
+From the listener, 2026-11-21. A station from a rare seed, set to stay close (drift 0) with low variety, had trouble
+refilling: most candidates failed the checks, and refills came back with little or nothing even after the retries
+(`no new songs for the station; retrying in … s`). Nothing told the listener; the station just went quiet. The same
+can happen to a mix that ends up short.
+
+Idea: when a station (after its retries) or a mix (after its further lists) still finds too few songs, show a
+notification that suggests less restrictive settings, and name the one that turned most candidates down. Each
+level a candidate can fail at is known to the code already, so a refill or mix could count where its candidates
+went:
+
+- **Source**: the sound engine brought no songs, or none new to the station (time window of an Epoch station, the
+  station's songs and turned-down songs left out, I34) → more **variety**, or drift for a station.
+- **Artist rule**: "no artist repeat within N songs" took them → a smaller window, or artists may repeat.
+- **Character**: outside the tolerance → a wider tolerance, or Character off.
+- **Intent**: the AI's "doesn't fit" (and "borderline", when not accepted) → **accept borderline** ("outliers"), a
+  broader stage of the intent (I38), or another perspective / Intent off.
+
+The notification could open the station's settings ("Station settings...") or, for a mix, say which settings to
+change before mixing again. Open: the threshold (how few songs, over how many refills, before it speaks), so that a
+station that is merely slow isn't nagged; the counts should also go into the Radio log in full (as the other area
+logs). Related: I32 (a check that moves on when a batch brings almost nothing), I38 (a sharp intent passes fewer
+songs and runs dry sooner).
 
 ### Sound engine
 

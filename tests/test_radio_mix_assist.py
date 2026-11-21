@@ -71,7 +71,7 @@ class RadioMixAssistTest(RadioBase):
         self.start()
         self.assertEqual(self.source.mix_requests()[0]["size"], str(main.RADIO_BATCH_SIZE_DEFAULT))
 
-    def test_songs_per_refill_is_a_setting_kept_by_the_station(self):
+    def test_songs_per_refill_is_a_setting_the_playing_station_follows(self):
         kodi.settings["radio_batch_size"] = "3"
         self.start()
         self.assertEqual(self.source.mix_requests()[0]["size"], "3")  # it starts with one refill's worth
@@ -79,13 +79,19 @@ class RadioMixAssistTest(RadioBase):
         self.tick()
         self.finish_check()
         self.assertEqual(self.start_check.call_args[0][1], 3)
-        kodi.settings["radio_batch_size"] = "9"  # for the next station
         self.tick()  # applies the start check
+        queued = self.files()
+        kodi.settings["radio_batch_size"] = "9"  # from the playing station's next refill on (since 2026-11-20)
+        radio = self.tick()
+        self.assertEqual(radio["batch"], 9)
+        self.assertEqual(self.files(), queued)  # no song is chosen anew: only the refills' size changed
+        self.assertFalse(any(entry.get("outdated") for entry in radio["queue"]))
+        self.assertEqual(radio["events"][-1]["changes"], ["Songs per refill: 3 » 9"])
         kodi.go_to(len(self.files()) - 1)
         self.tick()  # the refill check starts
         self.finish_check()
-        self.assertEqual(self.refill_check.call_args[0][2], 3)
-        self.assertIn("Songs per refill: 3", main.build_radio_overview(self.radio(), self.radio()["events"]))
+        self.assertEqual(self.refill_check.call_args[0][2], 9)
+        self.assertIn("Songs per refill: 9", main.build_radio_overview(self.radio(), self.radio()["events"]))
 
     def test_songs_per_refill_stays_within_2_and_10(self):
         for value, expected in (("1", 2), ("2", 2), ("10", 10), ("25", 10), ("", 6)):
@@ -463,6 +469,143 @@ class RadioMixAssistTest(RadioBase):
         self.finish_check()
         self.assertEqual(steps, ["went on"])
         self.assertEqual(self.stopping_lines(), [])
+
+    # A playing station follows its settings at once (2026-11-20): the songs still to come were chosen with the old
+    # ones; they play on until new songs are chosen, then leave.
+
+    def checked_station(self):
+        """A station whose first songs were checked (all fit), playing its first song, 4 to come."""
+        kodi.settings["log_radio"] = "true"
+        self.start()
+        self.tick()
+        self.finish_check()
+        self.tick()  # applies the start check
+        return self.files()
+
+    def test_a_changed_setting_chooses_the_coming_songs_anew(self):
+        queued = self.checked_station()
+        self.assertEqual(len(queued), 5)
+        fresh = self.new_songs(8)
+        self.source.set_mix(queued[0], fresh)
+        requests = len(self.source.mix_requests())
+        kodi.settings["mix_assist_station_strictness"] = "0"  # Balanced -> Focused
+        radio = self.tick()
+        event = next(event for event in radio["events"] if event["kind"] == "settings_changed")
+        self.assertEqual((event["changes"], event["outdated"], event["openness"]),
+                         (["Character: Balanced » Focused"], 4, "Focused"))
+        self.assertEqual([bool(entry.get("outdated")) for entry in radio["queue"]], [False] + [True] * 4)
+        self.assertEqual(self.files(), queued)  # they play on while the new songs are chosen
+        # A refill at once (they don't count as to come), from the songs that stay: here the picked song.
+        self.assertEqual(self.source.mix_requests()[requests]["song"], queued[0])
+        self.finish_check()
+        reference_song, candidates, _count, _reference, neighbours = self.refill_check.call_args[0]
+        self.assertEqual((reference_song, neighbours), (queued[0], queued[:1]))
+        radio = self.tick()
+        self.assertEqual(self.files(), queued[:1] + candidates[::2])
+        self.assertEqual(kodi.playlist_files(), self.files())
+        self.assertFalse(any(entry.get("outdated") for entry in radio["queue"]))
+        removed = next(event for event in radio["events"] if event["kind"] == "outdated_removed")
+        self.assertEqual(len(removed["removed"]), 4)
+        gone = {main.normalize_track_identity(path) for path in queued[1:]}
+        self.assertFalse(gone & set(radio["seen"]))  # they may come back if they fit the new settings
+        history = dict(main.radio_info_pages(radio))[f"History ({len(radio['events'])})"]
+        self.assertIn("You changed the station's settings; the 4 song(s) still to come are chosen anew", history)
+        self.assertIn("Character: Balanced » Focused", history)
+        self.assertIn("4 song(s) chosen with the old settings left the playlist", history)
+        self.assertIn("Checks: on | Character: Focused", main.build_radio_overview(radio, radio["events"]))
+        self.assertNotified("Station settings changed: the coming songs are chosen anew.")
+        self.assertIn("Radio mode: the station's settings changed while it plays (Radio's settings): Character: "
+                      "Balanced » Focused.", kodi.log_text())
+
+    def test_unchanged_settings_change_nothing(self):
+        queued = self.checked_station()
+        radio = self.tick()
+        self.assertEqual(self.files(), queued)
+        self.assertFalse(any(event["kind"] == "settings_changed" for event in radio["events"]))
+        self.assertEqual(radio["applied_settings"], main.station_settings_now(None, True))
+
+    def test_the_next_song_stays_when_the_playing_song_is_about_to_end_and_the_settings_change(self):
+        queued = self.checked_station()
+        self.source.set_mix(queued[0], self.new_songs(8))
+        kodi.settings["radio_variety"] = "4"
+        self.tick()
+        self.finish_check()
+        kodi.player.time = kodi.player.total_time - service.RADIO_START_KEEP_NEXT_SECONDS + 1
+        radio = self.tick()
+        chosen = self.refill_check.call_args[0][1][::2]
+        self.assertEqual(self.files(), queued[:2] + chosen)
+        self.assertNotIn("outdated", radio["queue"][1])  # it stays, as a song to come
+
+    def test_a_check_under_way_is_dropped_when_the_settings_change(self):
+        release, steps = self.held_refill_check()
+        before = self.files()
+        kodi.settings["mix_assist_station_perspective"] = "2"
+        self.tick()
+        self.assertTrue(service.RADIO_CHECK["stop"].is_set())
+        self.assertIn("judged with the old settings; stopping it at its next step", kodi.log_text())
+        release.set()
+        self.finish_check()
+        self.assertEqual(steps, [])
+        self.tick()  # dropped, nor are its rejections remembered; a refill with the new settings starts
+        self.assertIn("the refill check was made with the station's old settings; its result is dropped",
+                      kodi.log_text())
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.radio().get("rejected") or [], [])  # the start check turned nothing down
+        self.finish_check()
+        self.assertEqual(self.refill_check.call_count, 2)
+        chosen = self.refill_check.call_args[0][1][::2]
+        self.tick()  # (a next refill may start: few songs fitted)
+        self.assertEqual(self.files(), before[:3] + chosen)  # the 2 to come left
+
+    def test_before_the_first_songs_are_checked_that_check_runs_again(self):
+        kodi.settings["log_radio"] = "true"
+        reached, release = threading.Event(), threading.Event()
+
+        def held(*args, **kwargs):
+            reached.set()
+            release.wait(5)
+            kwargs["check"]()
+            return self.all_first_songs_fit(*args, **kwargs)
+
+        self.start_check.side_effect = held
+        self.start()
+        queued = self.files()
+        self.tick()  # the start check starts, and waits
+        self.assertTrue(reached.wait(5))
+        kodi.settings["mix_assist_radio_drift"] = "2"
+        radio = self.tick()
+        self.assertFalse(radio["start_checked"])
+        self.assertFalse(any(entry.get("outdated") for entry in radio["queue"]))  # it judges them itself
+        self.assertEqual(radio["events"][-1]["outdated"], 0)
+        self.start_check.side_effect = self.all_first_songs_fit
+        release.set()
+        self.finish_check()
+        self.tick()  # dropped; the start check runs again, with the new settings
+        self.assertIn("the start check was made with the station's old settings; its result is dropped",
+                      kodi.log_text())
+        self.finish_check()
+        self.assertEqual(self.start_check.call_count, 2)
+        radio = self.tick()
+        self.assertEqual(self.files(), queued)
+        self.assertTrue(all(entry.get("checked") for entry in radio["queue"][1:]))
+
+    def test_checks_turned_off_while_one_runs_let_the_station_refill(self):
+        release, _steps = self.held_refill_check()
+        before = self.files()  # playing the third of 5
+        fresh = self.new_songs(8)
+        self.source.set_mix(before[2], fresh)
+        kodi.settings["mix_assist_auto_radio"] = "false"
+        radio = self.tick()
+        self.assertTrue(service.RADIO_CHECK["stop"].is_set())
+        self.assertEqual(radio["events"][-1]["changes"], ["Checks: on » off"])
+        release.set()
+        self.finish_check()
+        radio = self.tick()  # its result dropped (F60: the station waited for it for ever), then a refill at once
+        self.assertIn("the checks are off now; the refill check's result is dropped", kodi.log_text())
+        self.assertIsNone(service.RADIO_CHECK["result"])
+        self.assertEqual(self.files(), before[:3] + fresh)  # the 2 chosen with the checks on left
+        self.assertEqual((radio["events"][-1]["kind"], radio["events"][-1]["checked"]), ("refill", False))
+        self.assertIn("Checks: off for this station", main.build_radio_overview(radio, radio["events"]))
 
     def test_station_strictness_and_drift_reach_the_check(self):
         kodi.settings.update({"mix_assist_station_strictness": "4", "mix_assist_radio_drift": "2",

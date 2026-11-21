@@ -643,6 +643,36 @@ class StationTest(RadioTestCase):
         self.assertNotIn("musicip_failed", [event["kind"] for event in radio["events"]])
         self.assertEqual(int(radio.get("musicip_failures") or 0), 0)
 
+    def test_the_playing_station_follows_radios_settings_at_once(self):
+        self.start()
+        radio = self.tick(service.RADIO_STOP_GRACE_SECONDS)
+        kodi.go_to(1)
+        self.tick()
+        queued = [entry["file"] for entry in radio["queue"]]
+        fresh = self.others()[:6]
+        self.source.set_mix(queued[1], fresh)
+        kodi.settings.update(radio_variety="5", radio_reject_size="3")
+        radio = self.tick()  # no checks: the refill comes at once, from the playing song, with the new settings
+        request = self.source.mix_requests()[-1]
+        self.assertEqual((request["song"], request["variety"], request["rejectsize"]), (queued[1], "5", "3"))
+        self.assertEqual([entry["file"] for entry in radio["queue"]], queued[:2] + fresh)
+        self.assertEqual(kodi.playlist_files(), queued[:2] + fresh)
+        self.assertTrue(kodi.player.playing)
+        self.assertEqual(kodi.player.position, 1)  # the playing song plays on
+        (event,) = [event for event in radio["events"] if event["kind"] == "settings_changed"]
+        self.assertEqual(event["changes"], ["Variety: 0 » 5", "Artists: may repeat » no repeat within 3 songs"])
+        self.assertIn("Source: sound engine, variety 5, no artist repeat within 3 tracks",
+                      main.build_radio_overview(radio, radio["events"]))
+
+    def test_a_station_from_before_follows_its_settings_from_now_on(self):
+        self.start()
+        radio = self.tick()
+        main.save_radio_state({key: value for key, value in radio.items() if key != "applied_settings"})
+        kodi.settings["radio_variety"] = "5"
+        radio = self.tick()  # nothing to compare with yet
+        self.assertEqual(radio["applied_settings"]["variety"], 5)
+        self.assertNotIn("settings_changed", [event["kind"] for event in radio["events"]])
+
     def test_old_songs_are_removed_from_the_playlist(self):
         self.start()
         for _ in range(14):

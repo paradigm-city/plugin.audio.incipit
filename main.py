@@ -354,8 +354,9 @@ def get_radio_batch_size() -> int:
 
 
 def station_batch_size(state: dict) -> int:
-    """The playing station's songs per refill: the setting when it started (a change applies to the next station);
-    the setting now for a station from before 2026-10-30."""
+    """The playing station's songs per refill: the setting as the station last followed it (service.
+    follow_station_settings: since 2026-11-20 a change applies to the playing station's next refill; before, to the
+    next station); the setting now for a station from before 2026-10-30."""
     low, high = RADIO_BATCH_SIZE_RANGE
     value = state.get("batch")
     return value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else get_radio_batch_size()
@@ -5317,6 +5318,8 @@ def open_radio_station(seed: str, favourite: dict | None, progress) -> bool:
     save_radio_state({
         "events": [started_event],
         "batch": batch,  # songs per refill for this station (station_batch_size)
+        # What its songs are chosen with; the service follows changes at once (follow_station_settings).
+        "applied_settings": station_settings_now(favourite_settings(favourite), assisted),
         "played": 1,
         "phase": "playing",
         "started_ts": started_ts or now,
@@ -7565,6 +7568,59 @@ def station_setting_index(settings: dict | None, key: str) -> int:
     return get_setting_int("mix_assist_radio_drift", 1)
 
 
+# A playing station follows its settings at once (the listener's wish, 2026-11-20; before, a change applied from its
+# next refill, and songs per refill from the next station): the service compares what the station's songs are chosen
+# with, tick by tick (service.follow_station_settings).
+STATION_SETTING_NAMES = (("checks", "Checks"), ("variety", "Variety"), ("rejectsize", "Artists"),
+                         ("openness", "Character"), ("drift", "Drift"), ("perspective", "Intent"),
+                         ("borderline", "Accept borderline"), ("batch", "Songs per refill"))
+
+
+def station_settings_now(settings: dict | None, assisted: bool) -> dict:
+    """What a playing station's songs are chosen with, as set now: its own settings (a favourite's) or Radio's, songs
+    per refill, and whether the checks are on (assisted: mix_assist_for_radio)."""
+    return {"checks": bool(assisted),
+            "variety": max(0, min(9, station_setting_index(settings, "variety"))),
+            "rejectsize": max(0, min(20, station_setting_index(settings, "rejectsize"))),
+            "openness": station_setting_index(settings, "openness"),
+            "drift": max(0, min(2, station_setting_index(settings, "drift"))),
+            "perspective": station_setting_index(settings, "perspective"),
+            "borderline": station_accepts_borderline(settings),
+            "batch": get_radio_batch_size()}
+
+
+def station_setting_text(key: str, value) -> str:
+    """One of station_settings_now's values as the listener knows it ("Focused", "Drift slowly", ...)."""
+    if value is None:
+        return "not recorded"
+    if key in ("checks", "borderline"):
+        return "on" if value else "off"
+    if key == "rejectsize":
+        return artist_rule_label(int(value))
+    if key == "openness":
+        return mix_openness_label(int(value))
+    if key == "drift":
+        return RADIO_DRIFT_LABELS[max(0, min(2, int(value)))]
+    if key == "perspective":
+        return perspective_label(int(value))
+    return str(value)
+
+
+def station_setting_changes(before: dict, now: dict) -> list[str]:
+    """"Character: Balanced » Focused" for each setting that differs."""
+    return [f"{name}: {station_setting_text(key, before.get(key))} {ARROW} {station_setting_text(key, now.get(key))}"
+            for key, name in STATION_SETTING_NAMES if before.get(key) != now.get(key)]
+
+
+def station_setting_labels(now: dict) -> dict:
+    """The settings as Station information shows them (as the "started" event records them)."""
+    return {"parameters": describe_mix_parameters({"variety": now.get("variety", 0),
+                                                   "rejectsize": now.get("rejectsize", 0)}),
+            "assisted": bool(now.get("checks")), "openness": station_setting_text("openness", now.get("openness")),
+            "drift": station_setting_text("drift", now.get("drift")),
+            "perspective": station_setting_text("perspective", now.get("perspective")), "batch": now.get("batch")}
+
+
 def mix_assist_cache_path() -> str:
     return os.path.join(get_profile_dir(), "mixassist", "ratings.db")
 
@@ -8882,7 +8938,9 @@ def favourite_perspective_label(favourite: dict) -> str:
 
 
 def change_favourite_setting(favourite_id: str, key: str) -> None:
-    """One of a favourite's settings (FAVOURITE_SETTINGS); a playing favourite uses it from its next refill on."""
+    """One of a favourite's settings (FAVOURITE_SETTINGS). A playing favourite follows it at once: the service reads
+    the favourite's settings with every tick and chooses the songs still to come anew (service.
+    follow_station_settings)."""
     if key not in FAVOURITE_SETTINGS:
         return
     stations = load_radio_favourites()
@@ -9006,7 +9064,12 @@ def format_play_time(seconds: int) -> str:
 
 
 def build_radio_overview(state: dict, events: list[dict]) -> str:
+    """The station at a glance; its settings as it started, or as it follows them since they last changed."""
     started = next((event for event in events if event.get("kind") == "started"), {})
+    changed = [event for event in events if event.get("kind") == "settings_changed"]
+    current = dict(started, **{key: changed[-1][key] for key in ("parameters", "assisted", "openness", "drift",
+                                                                  "perspective", "batch") if key in changed[-1]}) \
+        if changed else started
     queue = state.get("queue") or []
     position = int(state.get("current_position") or 0)
     refills = [event for event in events if event.get("kind") in ("refill", "refill_unchecked")]
@@ -9020,16 +9083,19 @@ def build_radio_overview(state: dict, events: list[dict]) -> str:
         f"Now playing: {state.get('current_label') or ''}",
         f"Songs played: {int(state.get('played') or 0)} | coming up: {max(0, len(queue) - position - 1)}",
         "",
-        (f"MusicIP: {started['parameters']}" if " style " in f" {started.get('parameters') or ''}" else
-         f"Source: sound engine, {started.get('parameters') or 'parameters not recorded'}"),
+        (f"MusicIP: {current['parameters']}" if " style " in f" {current.get('parameters') or ''}" else
+         f"Source: sound engine, {current.get('parameters') or 'parameters not recorded'}"),
     ]
-    if started.get("assisted"):
-        lines.append(f"Checks: on | Character: {started.get('openness')} | "
-                     f"Drift: {started.get('drift')}"
-                     + (f" | Songs per refill: {started['batch']}" if started.get("batch") else "")
-                     + (f" | Intent: {started['perspective']}" if started.get("perspective") else ""))
+    if current.get("assisted"):
+        lines.append(f"Checks: on | Character: {current.get('openness')} | "
+                     f"Drift: {current.get('drift')}"
+                     + (f" | Songs per refill: {current['batch']}" if current.get("batch") else "")
+                     + (f" | Intent: {current['perspective']}" if current.get("perspective") else ""))
     else:
         lines.append("Checks: off for this station")
+    if changed:
+        lines.append(f"Settings changed while it plays: {len(changed)} time(s), last at "
+                     f"{format_sidecar_ts(changed[-1].get('ts'))}")
     lines.append(f"Refills: {len(refills)} ({len(checked)} checked, {len(refills) - len(checked)} unchecked)")
     if kept or skipped:
         lines.append(f"Checked refills kept {kept} song(s) and skipped {skipped} "
@@ -9204,6 +9270,15 @@ def format_radio_event(event: dict) -> list[str]:
     if kind == "playlist_edited":
         removed = event.get("removed") or []
         return [f"You took {len(removed)} song(s) out of the playlist"] + [f"- {label}" for label in removed]
+    if kind == "settings_changed":
+        outdated = int(event.get("outdated") or 0)
+        return ["You changed the station's settings"
+                + (f"; the {outdated} song(s) still to come are chosen anew" if outdated else "")] + \
+            [f"* {change}" for change in event.get("changes") or []]
+    if kind == "outdated_removed":
+        removed = event.get("removed") or []
+        return [f"{len(removed)} song(s) chosen with the old settings left the playlist"] + \
+            [f"- {label}" for label in removed]
     if kind == "profile":
         return ["The late AI check updated the station's profile"]
     if kind == "musicip_failed":  # the kinds' names date from MusicIP

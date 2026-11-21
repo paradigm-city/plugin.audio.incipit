@@ -601,7 +601,7 @@ class SettingsChangeTest(KodiTestCase):
         for module in (service, main, logging):
             self.assertNotIsInstance(module.ADDON, StaleSettings)
         self.assertIn("Settings changed: the service reads them again. Mixing: size 20, variety 7, no artist "
-                      "repeat within 0; Radio: variety 0, no artist repeat within 0, 6 songs per refill (from the next station on).",
+                      "repeat within 0; Radio: variety 0, no artist repeat within 0, 6 songs per refill (a playing station follows these at once).",
                       kodi.log_text())
 
 
