@@ -165,8 +165,7 @@ Epoch station's years; the refills' last-resort seed); only the opening changes.
   carries on. Most radio-like for drifting stations, but the favourite wanders from session to session and needs
   a way back to its picked song.
 
-A per-favourite setting "Opening song" in "Station settings..." could choose between them (and the picked song
-every time, as before I49).
+The on/off setting "Vary first song" (Radio's and each favourite's, I49) could become a choice between them.
 
 ### Sound engine
 
@@ -517,7 +516,9 @@ opened with (`recent_openers`; saving a station notes the song that session open
 its list doesn't open with one of its last 3 openers: when the picked song is one of them, the station opens with
 the song nearest to it (the picked song's mix, without the picked song, the other recent openers left out), so the
 picked song opens every fourth start. The picked song stays the station's song. A station started from a
-favourite's picked song opens with it, as the listener picked it. See concept_radio_mode.md.
+favourite's picked song opens with it, as the listener picked it. At the listener's wish it is a setting in both
+places, on by default: Radio's "Vary a favourite's first song", which a new favourite takes when it is saved,
+and the favourite's own "Vary first song" in "Station settings...". See concept_radio_mode.md.
 
 ### I35 · Analysis priority and workers
 
