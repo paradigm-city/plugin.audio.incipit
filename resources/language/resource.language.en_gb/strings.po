@@ -396,6 +396,14 @@ msgctxt "#30632"
 msgid "How many songs the checks add to a station at a time, and how many it starts with. Each refill is chosen around the station's latest song, so small refills let it meander in small steps and larger ones move in jumps. 6 is the tested default. A playing station takes a new value from its next refill; without the checks a station is refilled by the mix size."
 msgstr ""
 
+msgctxt "#30633"
+msgid "Vary a favourite's first song"
+msgstr ""
+
+msgctxt "#30634"
+msgid "A favourite doesn't open with a song one of its last 3 starts opened with: the picked song opens every fourth start, a song near it the others. Off: it always opens with its picked song. A new favourite takes this value; each favourite can change it in \"Station settings...\"."
+msgstr ""
+
 msgctxt "#30500"
 msgid "Discovery mode"
 msgstr ""
