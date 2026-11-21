@@ -142,6 +142,11 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
+                <setting id="radio_vary_opener" type="boolean" label="30633" help="30634">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
             </group>
             <group id="2" label="30431">
                 <setting id="mix_assist_auto_radio" type="boolean" label="30602" help="30603">
