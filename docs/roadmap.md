@@ -146,6 +146,28 @@ station that is merely slow isn't nagged; the counts should also go into the Rad
 logs). Related: I32 (a check that moves on when a batch brings almost nothing), I38 (a sharp intent passes fewer
 songs and runs dry sooner).
 
+#### I50 · More ways to open a favourite
+
+From the listener, 2026-11-21, the options not chosen for I49 (which built option B: a favourite doesn't open
+with its last 3 openers, so the picked song opens every fourth start and the song nearest to it the others). The
+picked song stays the station's anchor in each (what it is about, `saved_intent`; the start check's reference; an
+Epoch station's years; the refills' last-resort seed); only the opening changes.
+
+- **A · Make the first mix from the opener**: today the first songs are the picked song's mix without the picked
+  song, so after the opener the first stretch is much the same each start (at variety 0). The first mix could be
+  drawn from the opener instead, judged against the saved description as now.
+- **B+ · Recently aired first songs**: also leave out the songs the last starts' first stretch brought, not only
+  their openers.
+- **C · Rotation**: a favourite collects the songs that proved themselves (passed the start check against the
+  saved description, and played to the end) and opens with one of them. Grows with listening; capped, and only
+  from songs judged against the picked song's description, so it doesn't wander.
+- **D · Where it left off**: the next start seeds from the last session's checked songs, so a drifting station
+  carries on. Most radio-like for drifting stations, but the favourite wanders from session to session and needs
+  a way back to its picked song.
+
+A per-favourite setting "Opening song" in "Station settings..." could choose between them (and the picked song
+every time, as before I49).
+
 ### Sound engine
 
 #### I9 · Sound prints in step with Kodi's library
@@ -484,6 +506,18 @@ From concept_ai_mix_assist.md (*Build decisions*). Placing the labels of value s
 percentiles. Only needed for advanced sliders, which are not built.
 
 ## Done
+
+### I49 · A favourite doesn't always open with the same song
+
+From the listener, 2026-11-21; built the same day on `feature/favourite-openers`. A favourite always started
+fresh from its picked song, the first song of its first mix, so every start opened with the same song; a real
+station is joined somewhere in its programme. Of the options (the others are I50) the listener chose B, "avoid
+recent openers", with the last 3 as a fixed value (`RECENT_OPENERS`). Each favourite notes the songs its starts
+opened with (`recent_openers`; saving a station notes the song that session opened with). A favourite played from
+its list doesn't open with one of its last 3 openers: when the picked song is one of them, the station opens with
+the song nearest to it (the picked song's mix, without the picked song, the other recent openers left out), so the
+picked song opens every fourth start. The picked song stays the station's song. A station started from a
+favourite's picked song opens with it, as the listener picked it. See concept_radio_mode.md.
 
 ### I35 · Analysis priority and workers
 
