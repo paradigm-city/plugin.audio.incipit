@@ -192,7 +192,8 @@ def part1(D, info):
          "of 0, 60 or 20 songs)."],
         ["[[Discovery mode]]", "Sample the library: short excerpts of random songs; any snippet can seed a mix."],
         ["[[Favourite stations]]", "A station's picked song, name, settings and the AI's description are kept; a "
-         "favourite always starts fresh."],
+         "favourite always starts fresh, and doesn't open with a song one of its last 3 starts opened with "
+         "(*Vary first song*)."],
         ["[[Repair]]", "Saved mixes point to files. When files move, the add-on finds them again in Kodi's library "
          "and repairs the mix — automatically only when the match is unique and certain."],
         ["[[Listening perspective|Perspective]]", "The same song can be about different things: how it is made (Technical), what "
@@ -211,6 +212,8 @@ def part1(D, info):
         ["2026-10-30 to 11-01", "Mix mode and Radio mode screens; songs per refill; a station's search leaves out its songs (I34)"],
         ["2026-11-10", "Epoch perspective with a time window in the search; years for compilation songs"],
         ["2026-11-12 to 11-13", "AI requests: verdict cache, lean CLI start, model and effort per purpose"],
+        ["2026-11-20 to 11-21", "A playing station follows changed settings at once; a check of an earlier station is "
+         "stopped (F58); a favourite varies its first song (I49)"],
     ], [3.4, 13.2], size=9, caption="Milestones (from the git history and the concept documents)")
 
 

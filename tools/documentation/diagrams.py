@@ -376,8 +376,8 @@ def fig_components():
                                 ("Music library", "MyMusic*.db")]):
         c.box(50 + i * 304, 120, 284, 70, t, s, "kodi", size=13, tsize=16)
     c.group(30, 230, 1540, 175, "Entry points (run by Kodi, Kodi's Python)", "core")
-    ep = [("main.py  ·  plugin", "router(): 54 actions; menus, mixes, Radio, Discovery, information, repair  (9,672 lines)"),
-          ("service.py  ·  service", "main(): 1-second loop; Radio, Discovery, checks worker, analysis start, consistency; imports main.py at run time  (3,392 lines)"),
+    ep = [("main.py  ·  plugin", "router(): 54 actions; menus, mixes, Radio, Discovery, information, repair  (9,857 lines)"),
+          ("service.py  ·  service", "main(): 1-second loop; Radio, Discovery, checks worker, analysis start, consistency; imports main.py at run time  (3,607 lines)"),
           ("context_mix.py, context_radio.py", "library context menu: Create Incipit mix, Start Incipit radio"),
           ("logs.py", "logging by area, the add-on ID")]
     eb = []
