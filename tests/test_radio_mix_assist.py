@@ -761,6 +761,29 @@ class RadioMixAssistTest(RadioBase):
         self.assertIn("  The picked song, as saved with the favourite:\ncold synths for a night drive", about)
         self.assertEqual(about.count("cold synths"), 1)
 
+    def test_a_favourite_opening_with_a_song_near_its_picked_song_is_checked_against_the_picked_song(self):
+        self.start()
+        seed = self.radio()["seed"]
+        main.save_radio_favourites([{"id": "f1", "number": 1, "name": "Night Drive", "seed": seed,
+                                     "intent": "cold synths", "recent_openers": [{"file": seed, "label": "x"}]}])
+        self.run_plugin(action="radio_stop")
+        self.run_plugin(action="radio_play_favourite", id="f1")
+        opener = self.files()[0]
+        self.assertNotEqual(opener, seed)
+        self.assertEqual(kodi.player.file, opener)
+        self.assertNotIn(seed, self.files())
+        self.start_result(self.files()[2:], not_fitting=self.files()[:2], intent="cold synths")  # nor the opener
+        self.tick()
+        self.finish_check()
+        tracks = self.start_check.call_args[0][0]
+        self.assertEqual(tracks[0], seed)  # the picked song is what the first songs are judged against
+        self.assertEqual(tracks[1:], self.files())
+        self.assertEqual(self.start_check.call_args[1]["intent"], "cold synths")
+        radio = self.tick()
+        self.assertEqual(self.files()[0], opener)  # the playing song stays
+        self.assertNotIn(tracks[2], self.files())  # the other song that doesn't fit left
+        self.assertEqual(radio["seed"], seed)
+
     def test_a_new_station_and_an_old_favourite_are_described_by_the_ai(self):
         self.start()
         self.tick()
