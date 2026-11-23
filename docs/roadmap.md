@@ -148,10 +148,10 @@ songs and runs dry sooner).
 
 #### I50 · More ways to open a favourite
 
-From the listener, 2026-11-21, the options not chosen for I49 (which built option B: a favourite doesn't open
-with its last 3 openers, so the picked song opens every fourth start and the song nearest to it the others). The
-picked song stays the station's anchor in each (what it is about, `saved_intent`; the start check's reference; an
-Epoch station's years; the refills' last-resort seed); only the opening changes.
+From the listener, 2026-11-21 and 11-23, the options not chosen for I49 (which opens a favourite with 2 songs its
+previous start chose and checked in advance). The picked song stays the station's anchor in each (what it is
+about, `saved_intent`; the start check's reference; an Epoch station's years; the refills' last-resort seed); only
+the opening changes.
 
 - **A · Make the first mix from the opener**: today the first songs are the picked song's mix without the picked
   song, so after the opener the first stretch is much the same each start (at variety 0). The first mix could be
@@ -164,6 +164,11 @@ Epoch station's years; the refills' last-resort seed); only the opening changes.
 - **D · Where it left off**: the next start seeds from the last session's checked songs, so a drifting station
   carries on. Most radio-like for drifting stations, but the favourite wanders from session to session and needs
   a way back to its picked song.
+- **E · Carry over the unplayed songs** (the listener's proposal of 2026-11-23): when the station stops, its last 2
+  unplayed songs become the next start's openers. They passed the checks already, and for a station that stays
+  close they were judged against the picked song; for a drifting station they were judged against where it had
+  wandered, so only those judged against the picked song could be carried over. Set aside for the songs chosen in
+  advance, which fit every drift setting and repeat nothing.
 
 The on/off setting "Vary first song" (Radio's and each favourite's, I49) could become a choice between them.
 
@@ -508,7 +513,8 @@ percentiles. Only needed for advanced sliders, which are not built.
 
 ### I49 · A favourite doesn't always open with the same song
 
-From the listener, 2026-11-21; built the same day on `feature/favourite-openers`. A favourite always started
+From the listener, 2026-11-21; built the same day on `feature/favourite-openers`, changed on 2026-11-23 on
+`feature/advance-openers` (below). A favourite always started
 fresh from its picked song, the first song of its first mix, so every start opened with the same song; a real
 station is joined somewhere in its programme. Of the options (the others are I50) the listener chose B, "avoid
 recent openers", with the last 3 as a fixed value (`RECENT_OPENERS`). Each favourite notes the songs its starts
@@ -519,6 +525,17 @@ picked song opens every fourth start. The picked song stays the station's song. 
 favourite's picked song opens with it, as the listener picked it. At the listener's wish it is a setting in both
 places, on by default: Radio's "Vary a favourite's first song", which a new favourite takes when it is saved,
 and the favourite's own "Vary first song" in "Station settings...". See concept_radio_mode.md.
+
+2026-11-23: avoiding the recent openers was not enough. On favourite 29 the song nearest to the picked song
+(Donald Fagen, "Planet D'Rhonda") opened unchecked, and the start check found it didn't fit while it played; an
+earlier start had opened with the picked song itself from another album (F62). The listener proposed carrying over
+the last 2 unplayed songs (I50, E), then choosing a 2-song opening in advance, which fits every drift setting.
+Built so: once a favourite's first songs are checked, its start chooses the 2 songs its next start opens with
+(the picked song's mix without what this start had and the last 3 starts' openers), judged in the background
+against the picked song's description and profile (one AI request per start). The next start opens with them,
+so no song plays unchecked; without them (the first time, other Character, Intent or description, a station
+stopped too soon) it opens with the picked song. Accepted limitations (the listener): new openers may not be
+ready, older ones may still be used.
 
 ### I35 · Analysis priority and workers
 

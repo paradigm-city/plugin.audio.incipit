@@ -8,7 +8,7 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-11-20
+Last reviewed: 2026-11-23
 
 ## Open
 
@@ -47,6 +47,14 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F62 · A station plays its picked song again in other editions
+
+Seen by the listener on 2026-11-23 (favourite 29, "Cheeky Cockney New Wave", picked song Ian Dury "Wake Up and Make Love With Me" from a compilation). The library holds the same recording on several albums (the compilation, *New Boots and Panties*, *Jukebox Dury*). A station knows its songs by path (`normalize_track_identity`), so the other editions count as other songs: the sound engine finds them as the picked song's nearest neighbours, and the start check chose both ("fits: the seed song, original album version"), so they played one after the other right after the opener (the listener took the second one out). The favourite's earlier start had opened with one of them too (I49's "a song near it" was the picked song again, from another album). The sound engine can tell the same recording already (`years.same_recordings`: cosine ≥ 0.993, used to give undated songs a year), but a station and its search don't use it. Related: roadmap I10 (songs listed twice).
+
+Fixed in a21a5c3 (2026-11-23): the sound engine leaves out, besides the same song by artist and title, every song that is the same recording as the seed, as a song already in the mix, or as one of the songs left out (a station's songs and the songs it turned down): cosine ≥ 0.993 (`soundprint.neighbours.same_recording`, `SAME_RECORDING`), without asking for the same artist, as editions are often credited differently ("Ian Dury & The Blockheads"). The add-on always asks for it (`--distinct-recordings`), for mixes and stations alike, so it reaches the start check's and the openers' candidates too; the sound engine's mix log counts what it left out. Not covered: an edition of a song the station played long ago that has left its memory (5,000 songs).
+
+**Test:** `test_soundprint.NearestTest.test_other_editions_are_left_out_with_distinct_recordings`, `test_main_fetch_mix.FetchMixTest.test_fetches_mix_with_seed_first`
 
 ### F60 · A station turned off its checks while one ran never refilled again
 
