@@ -44,7 +44,7 @@ import numpy as np
 from mixassist.cache import artist_key
 from soundprint import DEFAULT_SNIPPETS, analysis_version
 from soundprint.store import Store
-from soundprint.years import MIN_SONGS, UNCERTAIN_SHARE, Hints, Years, within
+from soundprint.years import MIN_SONGS, SAME_RECORDING, UNCERTAIN_SHARE, Hints, Years, within
 
 Lookup = Callable[[str], Tuple[str, str]]  # path -> (artist, title)
 LOOSEST_POWER = 0.7  # the draw weight's power at variety 9
@@ -103,15 +103,26 @@ def draw_power(variety: int) -> float:
     return 1 - (1 - LOOSEST_POWER) * max(0, min(9, variety)) / 9
 
 
+def same_recording(row: np.ndarray, to_seed: float, known: np.ndarray, chosen: Optional[np.ndarray]) -> bool:
+    """Whether a song (its normalised vector, and its similarity to the seed) is the same recording as the seed, one
+    of the known songs (rows) or one already chosen (rows): another edition of it (F62)."""
+    if to_seed >= SAME_RECORDING:
+        return True
+    if len(known) and float(np.max(known @ row)) >= SAME_RECORDING:
+        return True
+    return chosen is not None and float(np.max(chosen @ row)) >= SAME_RECORDING
+
+
 def nearest(store: Store, seed: str, count: int, model_folder: str = "", snippets: int = DEFAULT_SNIPPETS,
             details: Optional[Lookup] = None, window: int = 0, variety: int = 0,
             rng: Optional[random.Random] = None, leave_out: Iterable[str] = (), in_order: bool = False,
             years: Optional[Years] = None, span: Optional[Tuple[int, int]] = None, min_songs: int = MIN_SONGS,
-            hints: Optional[Hints] = None
+            hints: Optional[Hints] = None, distinct_recordings: bool = False
             ) -> Tuple[List[Tuple[str, float, int]], str, dict]:
     """Up to count (path, similarity, rank) triples in the mix's order, the seed itself left out (rank 1 is the
     nearest song); where the seed's vector came from; and how many songs each rule left out ("artist",
-    "same_song"), and how many of the songs in leave_out (paths) the store has ("listed"). in_order: the nearest
+    "same_song"; with distinct_recordings also "same_recording": the same recording as the seed, a song of the mix
+    or one of leave_out, by sound, SAME_RECORDING, F62), and how many of the songs in leave_out (paths) the store has ("listed"). in_order: the nearest
     songs, nearest first, without a draw. span (with years, by file key): only songs of those years (widened while
     it holds fewer than min_songs, soundprint.years.within), and songs whose year is uncertain up to UNCERTAIN_SHARE
     of the mix (with hints, only those whose sound hints at the window); "outside_years" counts the songs left out
@@ -132,6 +143,11 @@ def nearest(store: Store, seed: str, count: int, model_folder: str = "", snippet
     leave = np.array([index for index, key in enumerate(files) if key in listed], dtype=np.int64) \
         if listed else np.empty(0, dtype=np.int64)
     left_out["listed"] = int(len(leave))
+    # Other editions of the seed and of the listed songs (a compilation's copy of an album song) are the same
+    # recording: their sound prints are this near (F62).
+    known = np.asarray(matrix[leave], dtype=np.float32) if len(leave) else np.empty((0, len(vector)), np.float32)
+    if distinct_recordings:
+        left_out["same_recording"] = 0
     unsure: set = set()  # the songs whose year is uncertain, up to a share of the mix
     if span and years is not None:
         inside, unsure, used = within(years, span[0], span[1], keys=set(files), minimum=min_songs, hints=hints)
@@ -166,6 +182,7 @@ def nearest(store: Store, seed: str, count: int, model_folder: str = "", snippet
     recent = [artist_key(seed_details[0])]  # the mix's artists so far, the seed first
     taken = {file_key(seed)}  # the files in the mix, the seed first
     mix: List[Tuple[str, float, int]] = []
+    chosen: List[int] = []  # the mix's rows in the matrix
     for position in positions:
         index = order[position]
         path = paths[index]
@@ -173,6 +190,10 @@ def nearest(store: Store, seed: str, count: int, model_folder: str = "", snippet
         key = song_key((artist, title))
         if (title and key in seen_songs) or files[index] in taken or (details and not title and files[index] in twins):
             left_out["same_song"] += 1
+            continue
+        if distinct_recordings and same_recording(np.asarray(matrix[index], dtype=np.float32), similarity[index],
+                                                  known, np.asarray(matrix[chosen], dtype=np.float32) if chosen else None):
+            left_out["same_recording"] += 1
             continue
         name = artist_key(artist)
         if window and name and name in recent[-window:]:
@@ -186,6 +207,7 @@ def nearest(store: Store, seed: str, count: int, model_folder: str = "", snippet
         if title:
             seen_songs.add(key)
         taken.add(files[index])
+        chosen.append(int(index))
         recent.append(name)
         mix.append((path, float(similarity[index]), int(ranks[position])))
         if len(mix) >= count:

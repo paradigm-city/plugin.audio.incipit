@@ -1412,6 +1412,8 @@ def run_radio_tick() -> None:
         log_radio(f"Radio mode: {remaining} song(s) to come, fewer than {threshold}: refilling"
                   f"{' (checked)' if assisted else ''}.")
         refill_radio_queue(state, checked=assisted)
+    elif assisted and remaining >= threshold and not radio_check_busy():
+        start_next_openers_check(state, plugin)
 
     refresh_station_artwork(state)
     save_radio_state(state)
@@ -1675,11 +1677,15 @@ def drop_check_left_over() -> None:
 def start_radio_start_check(state: dict, plugin) -> None:
     """The station's first songs and the largest mix for the picked song, held to "More like this" for it."""
     seed = str(state.get("seed") or "")
-    files = [str(entry["file"]) for entry in state.get("queue") or []]
+    queue = state.get("queue") or []
+    # A favourite's openers were checked in advance against the picked song's description: not judged again.
+    ready = [str(entry["file"]) for entry in queue if entry.get("opener") and entry.get("checked")]
+    files = [str(entry["file"]) for entry in queue if not (entry.get("opener") and entry.get("checked"))]
     tracks = [seed] + [track for track in files if plugin.normalize_track_identity(track) != plugin.normalize_track_identity(seed)]
     if seed:
         log_radio(f"Radio mode: the checks look at the station's first {len(tracks) - 1} song(s) and the mix "
-                 f"for the picked song.")
+                 f"for the picked song"
+                  + (f"; the {len(ready)} song(s) it opened with were checked in advance and stay." if ready else "."))
         settings = state.get("settings") if isinstance(state.get("settings"), dict) else None
         saved_intent = str(state.get("saved_intent") or "")  # a favourite's: judged against, not asked for again
         if saved_intent:
@@ -1688,7 +1694,7 @@ def start_radio_start_check(state: dict, plugin) -> None:
         years = plugin.station_years(seed, settings, saved_intent)  # an Epoch station's time
         start_radio_check(state, "start", lambda check: plugin.check_radio_start(
             tracks, plugin.station_batch_size(state), check=check, settings=settings, intent=saved_intent,
-            years=years), seed=seed)
+            years=years, **({"checked": ready} if ready else {})), seed=seed)
 
 
 def playing_song_seconds_left() -> float:
@@ -1725,6 +1731,8 @@ def apply_radio_start_check(state: dict, plugin, position: int, result: dict) ->
         if plugin.normalize_track_identity(str(entry["file"])) in fitting:
             entry["checked"] = True
             continue
+        if entry.get("opener") and entry.get("checked"):  # checked in advance, not judged by this check
+            continue
         # The playing song (and perhaps the next), or the song the station opened with (the picked song, or for a
         # favourite one near it: main.recent_openers).
         if index <= protected or index == 0:
@@ -1754,6 +1762,57 @@ def apply_radio_start_check(state: dict, plugin, position: int, result: dict) ->
               f" (songs up to position {protected} were left alone).")
     for entry in removed_songs:
         log_radio(f"Radio mode:   taken out: {entry['track']!r}: {entry['reason']}")
+
+
+def start_next_openers_check(state: dict, plugin) -> None:
+    """Once per start of a favourite with "Vary first song", when its first songs are checked and no refill is due:
+    choose the songs its next start opens with, checked in the background against the picked song's description
+    (main.check_radio_openers), so that start plays no song unchecked. Stations that aren't favourites have no next
+    start; a station saved as a favourite while it plays chooses them then."""
+    favourite_id = str(state.get("favourite_id") or "")
+    if not favourite_id or not state.get("start_checked") or state.get("next_openers_started"):
+        return
+    favourite = plugin.find_radio_favourite(favourite_id=favourite_id)
+    if not favourite or not plugin.station_varies_opener(plugin.favourite_settings(favourite)):
+        return
+    state["next_openers_started"] = True  # once: if the station stops first, the songs chosen before stay
+    seed = str(state.get("seed") or "")
+    settings = plugin.favourite_settings(favourite)
+    intent = str(state.get("saved_intent") or state.get("intent") or "")
+    years = plugin.station_years(seed, settings, intent)
+    recent = [str(entry["file"]) for entry in plugin.recent_openers(favourite)]
+    leave_out = sorted(set(state.get("seen") or []) | rejected_songs(state, plugin)
+                       | {plugin.normalize_track_identity(path) for path in recent})
+    key = plugin.next_openers_key(favourite)
+    count = plugin.NEXT_OPENERS
+    log_radio(f"Radio mode: choosing the {count} song(s) favourite {plugin.favourite_title(favourite)!r} opens with "
+              f"next time: the picked song's mix without the {len(leave_out)} song(s) this start had or turned down "
+              f"and its recent openers, judged against "
+              + (f"its saved description: {intent!r}." if state.get("saved_intent") else
+                 f"this start's description: {intent!r}." if intent else "the picked song."))
+    start_radio_check(state, "openers", lambda check: dict(plugin.check_radio_openers(
+        seed, count, RADIO_CHECK_SIZE, check=check, settings=settings, intent=intent, years=years,
+        leave_out=leave_out), key=key, favourite_id=favourite_id), seed=seed)
+
+
+def apply_next_openers_check(state: dict, plugin, result: dict) -> None:
+    """Keep the songs the openers check chose with the favourite, for its next start."""
+    chosen = [str(path) for path in result.get("chosen") or []][:plugin.NEXT_OPENERS]
+    favourite_id = str(result.get("favourite_id") or "")
+    if not chosen:
+        log_radio("Radio mode: none of the songs for the favourite's next start fitted; it keeps what it had (else "
+                  "it opens with the picked song).")
+        add_radio_event(state, "next_openers", chosen=[], skipped_count=len(result.get("not_fitting") or []))
+        return
+    entries = [{"file": path, "label": plugin.radio_seed_label(path)} for path in chosen]
+    if not plugin.save_next_openers(favourite_id, entries, dict(result.get("key") or {})):
+        log_radio("Radio mode: the favourite is gone; the songs chosen for its next start are dropped.")
+        return
+    labels = [entry["label"] for entry in entries]
+    add_radio_event(state, "next_openers", chosen=labels, skipped_count=len(result.get("not_fitting") or []))
+    log_radio(f"Radio mode: the favourite's next start opens with {labels!r} (checked against the picked song's "
+              f"description, with Character {result.get('key', {}).get('openness')} and Intent "
+              f"{result.get('key', {}).get('perspective')}).")
 
 
 def keep_radio_from_running_dry(state: dict, plugin, position: int) -> None:
@@ -1853,9 +1912,20 @@ def apply_radio_check(state: dict, plugin, position: int) -> None:
         log_radio("Radio mode: the check was made for an earlier station; its result is dropped.")
         return  # the station changed meanwhile
     if outdated:  # nor is what it turned down remembered: it judged with the old settings
+        if kind == "openers":
+            state["next_openers_started"] = False  # chosen again with the new settings
         log_radio(f"Radio mode: the {kind} check was made with the station's old settings; its result is dropped"
                   + (" (the check of the first songs runs again with the new ones)." if kind == "start" else
+                     " (the songs for the next start are chosen again with the new ones)." if kind == "openers" else
                      " (a refill with the new settings follows)."))
+        return
+    if kind == "openers":  # judged against the picked song, not the station's drifted profile: kept apart
+        if result.get("error") is not None:
+            log_radio(f"Radio mode: choosing the songs for the favourite's next start failed: {result['error']}",
+                      xbmc.LOGWARNING)
+        elif not result.get("stopped"):
+            remember_station_intent(state, plugin, result)
+            apply_next_openers_check(state, plugin, result)
         return
     if result.get("error") is None:  # what it turned down stays out of the station's later checks
         remember_rejected(state, plugin, result)
