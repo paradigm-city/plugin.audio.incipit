@@ -21,7 +21,8 @@ class FetchMixTest(SourceTestCase):
         kodi.settings.update(mix_variety="3", mix_reject_size="4")
         self.source.set_mix(SEED, TRACKS)
         self.assertEqual(main.fetch_mix(SEED, 20), [SEED] + TRACKS)
-        self.assertEqual(self.source.mix_requests(), [{"song": SEED, "size": "20", "rejectsize": "4", "variety": "3"}])
+        self.assertEqual(self.source.mix_requests(), [{"song": SEED, "size": "20", "rejectsize": "4", "variety": "3",
+                                                         "distinct_recordings": True}])  # F62
 
     def test_seed_returned_by_the_source_is_not_duplicated(self):
         self.source.set_mix(SEED, [SEED.replace("\\", "/"), TRACKS[0], TRACKS[0]])

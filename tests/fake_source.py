@@ -22,7 +22,7 @@ class FakeSource:
         return list(self.requests)
 
     def neighbours(self, data, userdata, seed, count, window=0, variety=0, runner=None, leave_out=(), in_order=False,
-                   years=None):
+                   years=None, distinct_recordings=False):
         from soundprint import client  # importable once the add-on's folder is on the path (support.py)
 
         def identity(path):  # as soundprint.neighbours.identity
@@ -36,6 +36,8 @@ class FakeSource:
             request["in_order"] = True
         if years:
             request["years"] = tuple(years)
+        if distinct_recordings:
+            request["distinct_recordings"] = True
         self.requests.append(request)
         if self.mix_status != 200 or seed in self.failing_seeds:
             raise client.SoundprintError(client.FAILED, "The sound engine failed: server error")
