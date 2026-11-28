@@ -5273,7 +5273,8 @@ def describe_station_start(params: dict, favourite: dict | None, assisted: bool,
 def open_radio_station(seed: str, favourite: dict | None, progress, vary_opener: bool = False) -> bool:
     """vary_opener (a favourite played from its list): the station opens with the songs its previous start chose
     and checked in advance for it (next_openers: judged against the picked song's description, so no song plays
-    unchecked), then the picked song's mix without the picked song; without such songs, with the picked song. The
+    unchecked; the picked song first among them when it didn't open one of the last RECENT_OPENERS starts), then the
+    picked song's mix without the picked song; without such songs, with the picked song. The
     picked song stays the station's song all the same (what it is about, the checks' reference)."""
     batch = get_radio_batch_size()
     size = batch if mix_assist_for_radio() else get_playlist_size()
@@ -8921,7 +8922,8 @@ def show_radio_favourite_info(favourite_id: str) -> None:
         "",
         "A favourite always starts fresh from its picked song; its name, settings and what it is about stay.",
         f"Each start chooses {NEXT_OPENERS} songs for the next one and checks them against what the picked song is "
-        f"about; the next start opens with them, so no song plays unchecked."
+        f"about (the picked song itself opens them when it didn't open one of the last {RECENT_OPENERS} starts); the "
+        f"next start opens with them, so no song plays unchecked."
         if station_varies_opener(favourite_settings(station))
         else "It always opens with its picked song (\"Vary first song\" is off).",
     ] + favourite_opener_lines(station))
@@ -9018,10 +9020,17 @@ def save_next_openers(favourite_id: str, entries: list[dict], key: dict) -> bool
 
 
 def check_radio_openers(seed: str, count: int, size: int, check=None, settings: dict | None = None, intent: str = "",
-                        years: tuple | None = None, leave_out=()) -> dict:
+                        years: tuple | None = None, leave_out=(), with_picked: bool = False) -> dict:
     """The songs for a favourite's next start: the picked song's mix without leave_out (the songs this start had,
     and its recent openers), judged against the picked song's description and profile as the start check judges
-    (check_radio_refill); up to count are chosen."""
+    (check_radio_refill); up to count are chosen. with_picked: the picked song is the first of them (it fits by
+    definition, unjudged), the others are judged."""
+    if with_picked:
+        if count <= 1:
+            return {"chosen": [seed], "not_fitting": [], "checked": True, "picked": True}
+        result = check_radio_openers(seed, count - 1, size, check=check, settings=settings, intent=intent, years=years,
+                                     leave_out=leave_out)
+        return dict(result, chosen=[seed] + list(result.get("chosen") or []), picked=True)
     try:
         candidates = fetch_mix(seed, size, radio_mix_parameters(size, settings, years), leave_out=list(leave_out))
     except MusicIPError as exc:

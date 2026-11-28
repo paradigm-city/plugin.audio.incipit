@@ -401,7 +401,7 @@ msgid "Vary a favourite's first song"
 msgstr ""
 
 msgctxt "#30634"
-msgid "A favourite opens with 2 songs its previous start chose and checked against what its picked song is about, so no song plays unchecked; the choice leaves out what its last 3 starts opened with. Without such songs (the first time, after other settings, or when the station stopped too soon) it opens with its picked song. Off: it always opens with its picked song. A new favourite takes this value; each favourite can change it in \"Station settings...\"."
+msgid "A favourite opens with 2 songs its previous start chose and checked against what its picked song is about, so no song plays unchecked; the picked song opens them when it didn't open one of the last 3 starts, and the choice leaves out what those starts opened with. Without such songs (the first time, after other settings, or when the station stopped too soon) it opens with its picked song. Off: it always opens with its picked song. A new favourite takes this value; each favourite can change it in \"Station settings...\"."
 msgstr ""
 
 msgctxt "#30500"

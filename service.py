@@ -1783,16 +1783,22 @@ def start_next_openers_check(state: dict, plugin) -> None:
     recent = [str(entry["file"]) for entry in plugin.recent_openers(favourite)]
     leave_out = sorted(set(state.get("seen") or []) | rejected_songs(state, plugin)
                        | {plugin.normalize_track_identity(path) for path in recent})
+    # The picked song opens the next start too, unless it opened one of the last starts or played in this one.
+    with_picked = plugin.normalize_track_identity(seed) not in set(leave_out)
     key = plugin.next_openers_key(favourite)
     count = plugin.NEXT_OPENERS
     log_radio(f"Radio mode: choosing the {count} song(s) favourite {plugin.favourite_title(favourite)!r} opens with "
-              f"next time: the picked song's mix without the {len(leave_out)} song(s) this start had or turned down "
-              f"and its recent openers, judged against "
+              f"next time: "
+              + ("the picked song first (it didn't open one of the last starts, nor play in this one), then "
+                 if with_picked else
+                 "not the picked song (it opened one of the last starts, or played in this one); ")
+              + f"the picked song's mix without the {len(leave_out)} song(s) this start had or turned down and its "
+                f"recent openers, judged against "
               + (f"its saved description: {intent!r}." if state.get("saved_intent") else
                  f"this start's description: {intent!r}." if intent else "the picked song."))
     start_radio_check(state, "openers", lambda check: dict(plugin.check_radio_openers(
         seed, count, RADIO_CHECK_SIZE, check=check, settings=settings, intent=intent, years=years,
-        leave_out=leave_out), key=key, favourite_id=favourite_id), seed=seed)
+        leave_out=leave_out, with_picked=with_picked), key=key, favourite_id=favourite_id), seed=seed)
 
 
 def apply_next_openers_check(state: dict, plugin, result: dict) -> None:
@@ -1809,7 +1815,8 @@ def apply_next_openers_check(state: dict, plugin, result: dict) -> None:
         log_radio("Radio mode: the favourite is gone; the songs chosen for its next start are dropped.")
         return
     labels = [entry["label"] for entry in entries]
-    add_radio_event(state, "next_openers", chosen=labels, skipped_count=len(result.get("not_fitting") or []))
+    add_radio_event(state, "next_openers", chosen=labels, skipped_count=len(result.get("not_fitting") or []),
+                    picked=bool(result.get("picked")))
     log_radio(f"Radio mode: the favourite's next start opens with {labels!r} (checked against the picked song's "
               f"description, with Character {result.get('key', {}).get('openness')} and Intent "
               f"{result.get('key', {}).get('perspective')}).")
