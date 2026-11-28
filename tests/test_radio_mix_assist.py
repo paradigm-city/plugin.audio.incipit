@@ -815,7 +815,8 @@ class RadioMixAssistTest(RadioBase):
         self.finish_check()
         self.assertEqual(self.refill_check.call_count, refills + 1)
         args, kwargs = self.refill_check.call_args
-        self.assertEqual((args[0], args[2], args[3]), (seed, main.NEXT_OPENERS, None))  # the picked song's own profile
+        # The picked song didn't open this start (its openers did) nor play: it opens the next one, so 1 more is judged.
+        self.assertEqual((args[0], args[2], args[3]), (seed, main.NEXT_OPENERS - 1, None))  # its own profile
         self.assertEqual(kwargs["intent"], "cold synths")  # its saved description
         self.assertNotIn(seed, args[1])
         seen = set(kwargs["seen"])
@@ -823,19 +824,41 @@ class RadioMixAssistTest(RadioBase):
         self.assertIn(main.normalize_track_identity(SONGS[20]), seen)  # nor its recent openers
         radio = self.tick()
         favourite = main.load_radio_favourites()[0]
-        chosen = args[1][::2][:2]
+        chosen = [seed] + args[1][::2][:1]
         self.assertEqual([entry["file"] for entry in favourite["next_openers"]], chosen)
         self.assertEqual(favourite["next_openers_key"], main.next_openers_key(favourite))
         self.assertEqual(main.next_openers(favourite)[0], favourite["next_openers"])
         event = radio["events"][-1]
-        self.assertEqual((event["kind"], len(event["chosen"])), ("next_openers", 2))
+        self.assertEqual((event["kind"], len(event["chosen"]), event["picked"]), ("next_openers", 2, True))
+        self.assertIn("the picked song first (it didn't open one of the last starts, nor play in this one)",
+                      kodi.log_text())
         self.assertIn("Radio mode: the favourite's next start opens with", kodi.log_text())
         self.assertIn("Chosen for the favourite's next start", main.format_radio_event(event)[0])
         self.tick()
         self.assertNotEqual(service.RADIO_CHECK.get("kind") if service.radio_check_busy() else "", "openers")  # once
         self.run_plugin(action="radio_stop")
         self.run_plugin(action="radio_play_favourite", id="f1")
-        self.assertEqual(kodi.player.file, chosen[0])  # the next start opens with them
+        self.assertEqual(kodi.player.file, seed)  # the next start opens with them: the picked song first
+        self.assertEqual(self.files()[:2], chosen)
+
+    def test_the_picked_song_isnt_chosen_again_while_it_opened_one_of_the_last_starts(self):
+        seed = self.play_favourite_with_openers()
+        main.save_radio_favourites([dict(main.load_radio_favourites()[0], recent_openers=[
+            {"file": seed, "label": "picked"}, {"file": SONGS[20], "label": "a"}, {"file": SONGS[30], "label": "b"}])])
+        self.tick()  # the start check
+        self.finish_check()
+        self.tick()  # applies it; the songs for the next start are chosen
+        self.finish_check()
+        args, _kwargs = self.refill_check.call_args
+        self.assertEqual(args[2], main.NEXT_OPENERS)  # both judged
+        self.tick()
+        favourite = main.load_radio_favourites()[0]
+        self.assertEqual([entry["file"] for entry in favourite["next_openers"]], args[1][::2][:2])
+        self.assertNotIn(seed, [entry["file"] for entry in favourite["next_openers"]])
+
+    def test_the_picked_song_alone_needs_no_judgement(self):
+        self.assertEqual(main.check_radio_openers(SONGS[0], 1, 75, with_picked=True)["chosen"], [SONGS[0]])
+        self.refill_check.assert_not_called()
 
     def test_no_songs_are_chosen_in_advance_for_a_station_that_isnt_a_favourite(self):
         self.started_station()
