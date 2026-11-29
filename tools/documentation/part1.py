@@ -192,8 +192,8 @@ def part1(D, info):
          "of 0, 60 or 20 songs)."],
         ["[[Discovery mode]]", "Sample the library: short excerpts of random songs; any snippet can seed a mix."],
         ["[[Favourite stations]]", "A station's picked song, name, settings and the AI's description are kept; a "
-         "favourite always starts fresh, and doesn't open with a song one of its last 3 starts opened with "
-         "(*Vary first song*)."],
+         "favourite always starts fresh; with *Vary first song* Narrow or Broad it opens with 2 or 5 songs its "
+         "previous start chose and checked in advance, the picked song among them every fourth start."],
         ["[[Repair]]", "Saved mixes point to files. When files move, the add-on finds them again in Kodi's library "
          "and repairs the mix — automatically only when the match is unique and certain."],
         ["[[Listening perspective|Perspective]]", "The same song can be about different things: how it is made (Technical), what "
@@ -214,6 +214,9 @@ def part1(D, info):
         ["2026-11-12 to 11-13", "AI requests: verdict cache, lean CLI start, model and effort per purpose"],
         ["2026-11-20 to 11-21", "A playing station follows changed settings at once; a check of an earlier station is "
          "stopped (F58); a favourite varies its first song (I49)"],
+        ["2026-11-23 to 11-29", "A favourite opens with songs chosen and checked in advance: Off, Narrow (2) or "
+         "Broad (5), the picked song among them every fourth start (I49); other editions of a station's songs are "
+         "left out (F62)"],
     ], [3.4, 13.2], size=9, caption="Milestones (from the git history and the concept documents)")
 
 
@@ -402,7 +405,9 @@ def part2(D):
         "or edition. Measured on 400 undated songs: true duplicates reach cosines of 0.9939 to 0.9997 "
         "(\"One of a Kind\" / \"One of the Kind\"), while two different songs of one band reached at most 0.9912. "
         "`years.same_recordings` therefore treats ≥ 0.993 as *the same recording* and gives an undated song the "
-        "year of its dated twin.")
+        "year of its dated twin. The search leaves out, with the same threshold, other editions of the seed, of the "
+        "songs already chosen and of those a station has had (`--distinct-recordings`, which the add-on always asks "
+        "for; F62).")
     D.h(2, "4.6  Pattern: a song's era from its neighbours")
     D.p("Production sound tells its time, roughly. For an undated song, `years.era_hints` takes its 20 nearest dated "
         "songs by **other** artists (an album's songs are each other's nearest) and keeps their years. A "

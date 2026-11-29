@@ -66,38 +66,38 @@ MODULES = {
 }
 
 MAIN_AREAS = [
-    (1, 601, "Basics: keymap, URLs, notifications, settings, mix parameters, dialogs"),
-    (602, 822, "Profile folder; Discovery playback started by the plugin"),
-    (823, 1366, "Metadata cache (SQLite), sidecar snapshots, refresh queue; mix file paths"),
-    (1367, 2476, "The current mix, saved mixes, consistency, music sources, repair readiness, cleanup"),
-    (2477, 2600, "The source of mixes: seed, fetch_mix (sound engine)"),
-    (2601, 2963, "Browse URLs and focus; mix edits: remove, More like this, Less like this"),
-    (2964, 3974, "Player metadata, JSON-RPC, library lookups, repair hints, candidate scoring, repair"),
-    (3975, 4395, "Metadata parsing, Kodi's track-name template, ListItem decoration"),
-    (4396, 4658, "Info key, track origins, list items for tracks and saved mixes"),
-    (4659, 5043, "Icons, second lines, the first screen, Mix mode, Discovery actions"),
-    (5044, 5696, "Radio mode (plugin side), Discovery control (skip, dialog hold, mix from snippet)"),
-    (5697, 5923, "Saved-mix listings, generate and browse mixes"),
-    (5924, 6186, "Mix history"),
-    (6187, 6451, "Information window; Claude statistics"),
-    (6452, 6533, "The sound engine's set-up and analysis (Settings > Advanced)"),
-    (6534, 6958, "Skin colours; the mix information pages and charts"),
-    (6959, 7309, "A saved mix as a compilation album; cover collages"),
-    (7310, 7531, "What plays: backgrounds, playing-mix detection, playback"),
-    (7532, 7946, "Settings dialog; the checks' settings, store and reporting"),
-    (7947, 8231, "Checks for new mixes and More like this; per-mix choices (openness, perspective)"),
-    (8232, 8395, "Names; the checks' request queue and its processing"),
-    (8396, 8610, "Checks for Radio: parameters, years, batches, start and refill checks"),
-    (8611, 9410, "Station information and favourite stations"),
-    (9411, 9857, "router(): the 54 actions"),
+    (1, 601, 'Basics: keymap, URLs, notifications, settings, mix parameters, dialogs'),
+    (602, 822, 'Profile folder; Discovery playback started by the plugin'),
+    (823, 1366, 'Metadata cache (SQLite), sidecar snapshots, refresh queue; mix file paths'),
+    (1367, 2476, 'The current mix, saved mixes, consistency, music sources, repair readiness, cleanup'),
+    (2477, 2603, 'The source of mixes: seed, fetch_mix (sound engine)'),
+    (2604, 2966, 'Browse URLs and focus; mix edits: remove, More like this, Less like this'),
+    (2967, 3977, 'Player metadata, JSON-RPC, library lookups, repair hints, candidate scoring, repair'),
+    (3978, 4398, "Metadata parsing, Kodi's track-name template, ListItem decoration"),
+    (4399, 4661, 'Info key, track origins, list items for tracks and saved mixes'),
+    (4662, 5046, 'Icons, second lines, the first screen, Mix mode, Discovery actions'),
+    (5047, 5705, 'Radio mode (plugin side), Discovery control (skip, dialog hold, mix from snippet)'),
+    (5706, 5932, 'Saved-mix listings, generate and browse mixes'),
+    (5933, 6195, 'Mix history'),
+    (6196, 6460, 'Information window; Claude statistics'),
+    (6461, 6542, "The sound engine's set-up and analysis (Settings > Advanced)"),
+    (6543, 6967, 'Skin colours; the mix information pages and charts'),
+    (6968, 7318, 'A saved mix as a compilation album; cover collages'),
+    (7319, 7540, 'What plays: backgrounds, playing-mix detection, playback'),
+    (7541, 7955, "Settings dialog; the checks' settings, store and reporting"),
+    (7956, 8240, 'Checks for new mixes and More like this; per-mix choices (openness, perspective)'),
+    (8241, 8404, "Names; the checks' request queue and its processing"),
+    (8405, 8621, 'Checks for Radio: parameters, years, batches, start and refill checks'),
+    (8622, 9560, 'Station information and favourite stations'),
+    (9561, 10007, 'router(): the 54 actions'),
 ]
 SERVICE_AREAS = [
-    (1, 1168, "Discovery mode: state, rolling playlist buffer, excerpt timer, player events, external playback"),
-    (1169, 2227, "Radio mode: tick, playlist edits, settings followed at once, checks in a thread, refills, backlog, artwork, screen redraws"),
-    (2228, 2453, "Saved-mix consistency check, missing-file search, notifications; start-up resets"),
-    (2454, 3162, "Background metadata refresh and the delayed view refresh"),
-    (3163, 3277, "Checks worker, cover collages, the sound engine's analysis start"),
-    (3278, 3607, "Settings reload, take-over of the old ID's data, migrations, readiness note, main()"),
+    (1, 1168, 'Discovery mode: state, rolling playlist buffer, excerpt timer, player events, external playback'),
+    (1169, 2304, "Radio mode: tick, playlist edits, settings followed at once, checks in a thread, refills, a favourite's next openers, backlog, artwork, screen redraws"),
+    (2305, 2530, 'Saved-mix consistency check, missing-file search, notifications; start-up resets'),
+    (2531, 3239, 'Background metadata refresh and the delayed view refresh'),
+    (3240, 3354, "Checks worker, cover collages, the sound engine's analysis start"),
+    (3355, 3684, "Settings reload, take-over of the old ID's data, migrations, readiness note, main()"),
 ]
 
 
@@ -113,7 +113,7 @@ def part4(D, cat, facts):
         funcs = len(e["functions"]) + sum(len(c["methods"]) for c in e["classes"])
         rows.append([f"`{mod}`", f"{e['lines']:,}", str(funcs), MODULES.get(mod, e["doc"])])
     D.table(["Module", "Lines", "Func.", "Purpose"], rows, [3.9, 1.3, 1.2, 10.2], size=8,
-            caption="All modules (lines and functions from the source, 2026-11-15)")
+            caption="All modules (lines and functions from the source, 2026-11-29)")
     D.h(2, "15.1  main.py by area")
     D.p("`main.py` is organised by area in this order; the section comments in the file mark most of them.")
     rows = []
@@ -291,7 +291,9 @@ def part4(D, cat, facts):
         ["`discovery_mode_state.json`", "enabled, owner (radio while scanning), queue, current position and song, "
          "excerpt timing, mix_dialog_active, stop_reason"],
         ["`radio_favourites.json`", "per favourite: number, name, picked song, artwork, settings (variety, artist rule, "
-         "openness, perspective, borderline, drift, vary_opener), saved_intent, recent_openers (the last 3)"],
+         "openness, perspective, borderline, drift, vary_opener: 0 Off, 1 Narrow, 2 Broad), saved_intent, "
+         "next_openers with next_openers_key and next_openers_ts (chosen and checked in advance), recent_openers "
+         "(the last 3 starts')"],
         ["`status.json` (analysis)", "state, phase, pid, started, updated, version, songs, todo, done, failed, unchanged, "
          "missing, taken_over, workers, threads, seconds_per_song, eta, stopped_by, error"],
     ], [4.4, 12.2], size=8, caption="JSON documents and their main keys")
@@ -463,11 +465,11 @@ def part5(D, cat, facts):
          "agreement, failure handling, no API key leak, cache keys complete"],
         ["5", "Tidy-up", "`assist.tidy_up`, `choose_additions`, `main.process_mix_assist_request`, `patch_playlist_for_mix`",
          "protected zone, artist window, Undo, concurrent edits by the listener"],
-        ["6", "Radio", "`service.py` 1,169–2,012; `main.py` 5,043–5,657 and 8,304–9,225", "state machine, threads and "
+        ["6", "Radio", "`service.py` 1,169–2,304; `main.py` 5,047–5,705 and 8,405–9,560", "state machine, threads and "
          "the tick, stop reasons, refills, favourites"],
-        ["7", "Saved mixes and repair", "`main.py` 1,366–2,475 and 2,963–3,973; `service.run_consistency_check`",
+        ["7", "Saved mixes and repair", "`main.py` 1,367–2,476 and 2,967–3,977; `service.run_consistency_check`",
          "never lose a mix; never repair wrongly; source checks"],
-        ["8", "Discovery and screens", "`service.py` 1–1,168; `main.py` 4,658–5,042", "timer, buffer, external "
+        ["8", "Discovery and screens", "`service.py` 1–1,168; `main.py` 4,662–5,046", "timer, buffer, external "
          "playback, redraws and focus"],
         ["9", "Data and migrations", "sidecars, state files, `take_over_old_data`, migrations", "atomic writes, old "
          "formats, missing keys"],
@@ -527,7 +529,7 @@ def part5(D, cat, facts):
     D.p("These are not defects but points a review should weigh. They were found while extracting the method "
         "catalogue and comparing code and documents:")
     D.bullets([
-        ("Size of main.py.", "9,857 lines and 554 functions in one module make navigation and review hard. The areas "
+        ("Size of main.py.", "10,007 lines and 564 functions in one module make navigation and review hard. The areas "
          "of chapter 15 are natural seams for a split into modules (roadmap I45)."),
         ("Duplicated helpers.", f"{len(facts['duplicates'])} functions exist in both main.py and service.py; a test keeps "
          "them alike, but a shared module would remove the duplication (roadmap I46)."),

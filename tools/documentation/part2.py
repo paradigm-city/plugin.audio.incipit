@@ -70,7 +70,7 @@ def part3(D, facts):
               "talks to the Claude CLI. This also keeps the heavy work out of Kodi's process.")
     D.p("Two structural facts matter for anyone working on the code:")
     D.bullets([
-        ("`main.py` is large:", f"9,857 lines and 554 functions — menus, mixes, Radio, Discovery, repair, metadata, "
+        ("`main.py` is large:", f"10,007 lines and 564 functions — menus, mixes, Radio, Discovery, repair, metadata, "
          "artwork, information pages and the checks' plumbing in one module (see chapter 22 for what this means for "
          "a review)."),
         ("The service imports the plugin:", "`service.load_plugin_module()` imports `main.py` at run time and calls "

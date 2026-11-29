@@ -21,7 +21,7 @@ facts = json.load(open(os.path.join(HERE, "facts.json"), encoding="utf-8"))
 
 code_files = [m for m in cat if not m.startswith("tools/")]
 INFO = {
-    "version": "1.0.102", "commit": "47e5a27", "date": "2026-11-21", "files": len(code_files),
+    "version": "1.0.102", "commit": "3bb72da", "date": "2026-11-29", "files": len(code_files),
     "lines": sum(cat[m]["lines"] for m in code_files),
     "funcs": sum(len(cat[m]["functions"]) + sum(len(c["methods"]) for c in cat[m]["classes"]) for m in code_files),
     "tests": sum(t[1] for t in facts["tests"]),
