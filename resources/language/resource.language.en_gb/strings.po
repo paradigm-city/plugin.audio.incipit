@@ -401,7 +401,19 @@ msgid "Vary a favourite's first song"
 msgstr ""
 
 msgctxt "#30634"
-msgid "A favourite doesn't open with a song one of its last 3 starts opened with: the picked song opens every fourth start, a song near it the others. Off: it always opens with its picked song. A new favourite takes this value; each favourite can change it in \"Station settings...\"."
+msgid "Off: always opens with its picked song. Narrow: opens with a short run of songs close to its picked song (2). Broad: opens with a longer run of songs close to its picked song, and they repeat less often (5). Each start of a favourite chooses these songs for the next one and checks them against what its picked song is about, so no song plays unchecked; the picked song opens them when it didn't open one of the last 3 starts, and the choice leaves out what those starts opened with. Without such songs (the first time, after other settings, or when the station stopped too soon) it opens with its picked song. A new favourite takes this value; each favourite can change it in \"Station settings...\"."
+msgstr ""
+
+msgctxt "#30635"
+msgid "Off"
+msgstr ""
+
+msgctxt "#30636"
+msgid "Narrow"
+msgstr ""
+
+msgctxt "#30637"
+msgid "Broad"
 msgstr ""
 
 msgctxt "#30500"

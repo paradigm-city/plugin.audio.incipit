@@ -439,6 +439,34 @@ class NearestTest(unittest.TestCase):
         self.assertEqual([(path, rank) for path, _, rank in found], [("middle", 3), ("far", 4)])  # ranks of all songs
         self.assertEqual(left_out["listed"], 3)  # the seed counted: it is the station's too
 
+    def test_other_editions_are_left_out_with_distinct_recordings(self):
+        def at(angle):
+            return unit(np.cos(angle), np.sin(angle))
+        songs = (("seed", at(0)), ("seed on a compilation", at(0.05)),  # cosine 0.9988: the same recording (F62)
+                 ("a", at(0.3)), ("a again", at(0.32)), ("b", at(0.6)), ("listed", at(0.9)), ("listed again", at(0.91)))
+        work = store.Store(tempfile.mkdtemp())
+        self.addCleanup(work.close)
+        for name, vector in songs:
+            work.put(name, 1, 1.0, "v", 1.0, vector)
+        work.commit()
+        found, _, left_out = neighbours.nearest(work, "seed", 10, in_order=True, leave_out=["listed"])
+        self.assertEqual([path for path, _, _ in found], ["seed on a compilation", "a", "a again", "b", "listed again"])
+        self.assertNotIn("same_recording", left_out)  # not asked for
+        found, _, left_out = neighbours.nearest(work, "seed", 10, in_order=True, leave_out=["listed"],
+                                                distinct_recordings=True)
+        self.assertEqual([path for path, _, _ in found], ["a", "b"])
+        self.assertEqual(left_out["same_recording"], 3)  # the seed's, a's and the listed song's other edition
+
+    def test_the_command_line_asks_for_distinct_recordings(self):
+        from soundprint import client
+        runner = unittest.mock.Mock(return_value=unittest.mock.Mock(returncode=0, stdout=json.dumps(
+            {"songs": [{"path": "a", "similarity": 0.9}]}), stderr=""))
+        with unittest.mock.patch.object(client, "not_ready", return_value=""):
+            client.neighbours("D:\\data", "U", "seed", 5, runner=runner, distinct_recordings=True)
+            self.assertIn("--distinct-recordings", runner.call_args[0][0])
+            client.neighbours("D:\\data", "U", "seed", 5, runner=runner)
+            self.assertNotIn("--distinct-recordings", runner.call_args[0][0])
+
     def test_a_seed_without_vector_and_without_model_gives_nothing(self):
         self.assertEqual(neighbours.nearest(self.store, "D:\\nowhere.mp3", 5)[:2], ([], "not a local file"))
 

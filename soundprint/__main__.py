@@ -67,6 +67,8 @@ def arguments(argv=None) -> argparse.Namespace:
     near.add_argument("--variety", type=int, default=0, help="0: a random choice among the nearest songs; up to 9: "
                                                              "reaching further out, spread from near to far")
     near.add_argument("--in-order", action="store_true", help="the nearest songs, nearest first (no random choice)")
+    near.add_argument("--distinct-recordings", action="store_true",
+                      help="leave out other editions of the seed, of the mix's songs and of the listed songs (F62)")
     near.add_argument("--leave-out", help="a file with one path per line: songs to leave out (a station's songs)")
     near.add_argument("--years", help="only songs of these years, as 1975-1979 (an Epoch station's time; widened "
                                       "while it holds too few songs)")
@@ -166,7 +168,7 @@ def neighbours(args) -> int:
         found, source, left_out = nearest(store, args.seed, args.count, args.model if os.path.isdir(args.model) else "",
                                           details=details, window=args.artist_window, variety=args.variety,
                                           leave_out=leave_out, in_order=args.in_order, years=song_years, span=span,
-                                          hints=hints)
+                                          hints=hints, distinct_recordings=args.distinct_recordings)
         analysed = store.counts()["analysed"]
         print(json.dumps({"seed": args.seed, "seed_vector": source, "seed_details": list(details(args.seed)),
                           "library": database, "analysed": analysed, "left_out": left_out,

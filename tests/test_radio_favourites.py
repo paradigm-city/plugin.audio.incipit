@@ -309,8 +309,7 @@ class FavouriteStationsTest(RadioBase):
         self.assertEqual((radio["phase"], radio["seed"], radio["favourite_id"], radio["name"]),
                          ("playing", seed, favourite["id"], favourite["name"]))
         self.assertEqual(self.source.mix_requests()[requests]["song"], seed)
-        # The session it was saved from opened with the picked song: this start opens with the song nearest to it.
-        self.assertEqual(kodi.player.file, SONGS[SONGS.index(seed) + 1])
+        self.assertEqual(kodi.player.file, seed)  # no songs chosen in advance yet (without the checks: never)
         self.assertIn(("setPluginCategory", f"Radio: 1. {favourite['name']}"), self.menu_calls())
 
     def play_favourite(self, favourite_id="f1"):
@@ -320,112 +319,185 @@ class FavouriteStationsTest(RadioBase):
     def openers(self):
         return [entry["file"] for entry in self.favourites()[0].get("recent_openers") or []]
 
+    def save_favourite(self, chosen=(), **extra):
+        """Favourite f1 from SONGS[10]; chosen: the songs its previous start chose in advance, with today's settings."""
+        favourite = dict({"id": "f1", "number": 1, "name": "Night Drive", "seed": SONGS[10],
+                          "seed_label": "Artist 11 - Song 11"}, **extra)
+        if chosen:
+            favourite.update(next_openers=[{"file": path, "label": os.path.basename(path)} for path in chosen],
+                             next_openers_key=main.next_openers_key(favourite), next_openers_ts=1800000000)
+        main.save_radio_favourites([favourite])
+        return favourite
+
     def test_saving_notes_the_song_the_session_opened_with(self):
         seed = self.save_playing_station()
         self.assertEqual(self.favourites()[0]["recent_openers"], [{"file": seed, "label": self.radio()["opener"]["label"]}])
 
-    def test_a_favourite_doesnt_open_with_its_last_three_openers(self):
+    def test_a_favourite_opens_with_the_songs_its_previous_start_chose(self):
+        kodi.settings["log_radio"] = "true"
         seed = SONGS[10]
-        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed}])  # saved before openers
-        self.assertEqual(self.play_favourite(), seed)  # nothing noted yet: the picked song
-        self.assertEqual(self.openers(), [seed])
-        requests = len(self.source.mix_requests())
-        self.assertEqual(self.play_favourite(), SONGS[11])  # the picked song opened last: the song nearest to it
-        request = self.source.mix_requests()[requests]
-        self.assertEqual(request["song"], seed)  # still the picked song's mix
-        self.assertNotIn("leave_out", request)  # the picked song isn't in its own mix anyway
-        self.assertNotIn(seed, kodi.playlist_files())  # it doesn't come second either
-        self.assertEqual(self.play_favourite(), SONGS[12])
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]])
+        self.assertEqual(self.play_favourite(), SONGS[20])
+        # Then the picked song's mix, without the picked song (and without the openers).
+        self.assertEqual(kodi.playlist_files(), [SONGS[20], SONGS[30]] + SONGS[11:15])
         request = self.source.mix_requests()[-1]
-        self.assertEqual(request["leave_out"], [SONGS[11].replace("\\", "/")])
-        self.assertEqual(self.openers(), [seed, SONGS[11], SONGS[12]])
-        self.assertEqual(self.play_favourite(), SONGS[13])
-        self.assertEqual(self.openers(), [SONGS[11], SONGS[12], SONGS[13]])  # the last three
-        self.assertEqual(self.play_favourite(), seed)  # every fourth start: the picked song again
-        self.assertEqual(self.openers(), [SONGS[12], SONGS[13], seed])
-        radio = self.radio()
-        self.assertEqual((radio["seed"], radio["seeds"]), (seed, [seed]))
+        self.assertEqual(request["song"], seed)
+        self.assertEqual(request["leave_out"], sorted(path.replace("\\", "/") for path in (SONGS[20], SONGS[30])))
+        queue = self.radio()["queue"]
+        self.assertEqual([(entry.get("checked"), entry.get("opener")) for entry in queue[:3]],
+                         [(True, True), (True, True), (None, None)])
+        self.assertEqual(self.radio()["seed"], seed)  # still the station's song
+        favourite = self.favourites()[0]
+        self.assertNotIn("next_openers", favourite)  # used up
+        self.assertEqual(self.openers(), [SONGS[20], SONGS[30]])
+        started = self.radio()["events"][0]
+        self.assertEqual(started["seed"], "Artist 11 - Song 11")  # the picked song, though it didn't play
+        self.assertEqual(started["openers"], [queue[0]["label"], queue[1]["label"]])
+        lines = main.format_radio_event(started)
+        self.assertEqual(lines, ["Station picked: Artist 11 - Song 11",
+                                 f"Opened with: {queue[0]['label']}, {queue[1]['label']}, chosen and checked in advance "
+                                 f"by the favourite's previous start"])
+        overview = main.build_radio_overview(self.radio(), self.radio()["events"])
+        self.assertIn(f"Opened with: {queue[0]['label']}, {queue[1]['label']} (chosen and checked in advance", overview)
+        self.assertIn("Radio mode: favourite '1. Night Drive' starts; \"Vary first song\" Narrow (2 songs chosen in "
+                      "advance); it opens with the 2 song(s) its previous start chose and checked in advance for it",
+                      kodi.log_text())
+
+    def test_without_songs_chosen_in_advance_it_opens_with_the_picked_song(self):
+        self.save_favourite()
+        self.assertEqual(self.play_favourite(), SONGS[10])
+        self.assertEqual(self.openers(), [SONGS[10]])
+        started = self.radio()["events"][0]
+        self.assertIn("no songs chosen in advance yet", started["openers_why"])
+        self.assertTrue(main.format_radio_event(started)[1].startswith("Opened with the picked song: no songs chosen"))
+
+    def test_songs_chosen_with_other_settings_are_not_used(self):
+        favourite = self.save_favourite(chosen=[SONGS[20], SONGS[30]], openness=1)
+        main.save_radio_favourites([dict(favourite, openness=3)])  # Character changed since they were chosen
+        self.assertEqual(self.play_favourite(), SONGS[10])
+        self.assertIn("judged with another Character", self.radio()["events"][0]["openers_why"])
+        favourite = self.save_favourite(chosen=[SONGS[20], SONGS[30]], intent="cold synths")
+        main.save_radio_favourites([dict(favourite, intent="warm synths")])  # a new description
+        self.assertEqual(self.play_favourite(), SONGS[10])
+        self.assertIn("another the saved description", self.radio()["events"][0]["openers_why"])
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]], variety=0)
+        main.save_radio_favourites([dict(self.favourites()[0], variety=5)])  # variety doesn't change a verdict
+        self.assertEqual(self.play_favourite(), SONGS[20])
 
     def test_a_station_from_a_favourites_picked_song_opens_with_that_song(self):
         seed = SONGS[10]
-        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed,
-                                     "recent_openers": [{"file": SONGS[11], "label": "b"}, {"file": seed, "label": "a"},
-                                                        {"file": SONGS[12], "label": "c"}]}])
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]],
+                            recent_openers=[{"file": SONGS[11], "label": "b"}, {"file": seed, "label": "a"}])
         self.run_plugin(action="radio_start_seed", seed=seed)  # the listener picked the song
         self.assertEqual(kodi.player.file, seed)
         self.assertEqual(self.radio()["favourite_id"], "f1")
-        self.assertEqual(self.openers(), [SONGS[11], SONGS[12], seed])  # it moves to the latest
+        self.assertEqual(self.openers(), [SONGS[11], seed])  # it moves to the latest
+        self.assertEqual(len(self.favourites()[0]["next_openers"]), 2)  # kept for its next start from the list
 
-    def test_the_station_says_what_it_opened_with(self):
-        kodi.settings["log_radio"] = "true"
-        seed = SONGS[10]
-        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed, "seed_label": "Artist 11 - Song 11",
-                                     "recent_openers": [{"file": seed, "label": "Artist 11 - Song 11"}]}])
+    def test_a_favourite_notes_the_songs_its_last_three_starts_opened_with(self):
+        for number in range(4):
+            self.save_favourite(chosen=[SONGS[20 + 2 * number], SONGS[21 + 2 * number]],
+                                recent_openers=self.favourites()[0].get("recent_openers") if number else [])
+            self.play_favourite()
+        self.assertEqual(self.openers(), SONGS[22:28])  # 3 starts of 2 songs
+
+    def test_a_broad_favourite_opens_with_five_songs_and_notes_its_last_three_starts(self):
+        for number in range(4):
+            self.save_favourite(chosen=SONGS[20 + 5 * number:25 + 5 * number], vary_opener=2,
+                                recent_openers=self.favourites()[0].get("recent_openers") if number else [])
+            self.assertEqual(self.play_favourite(), SONGS[20 + 5 * number])
+            self.assertEqual([entry["file"] for entry in self.radio()["queue"][:5]], SONGS[20 + 5 * number:25 + 5 * number])
+        self.assertEqual(self.openers(), SONGS[25:40])  # 3 starts of 5 songs
+
+    def test_a_narrow_favourite_uses_the_first_two_of_five_songs_chosen_while_it_was_broad(self):
+        self.save_favourite(chosen=SONGS[20:25], vary_opener=1)
         self.play_favourite()
-        started = self.radio()["events"][0]
-        self.assertEqual(started["seed"], "Artist 11 - Song 11")  # the picked song, though it didn't play
-        self.assertEqual(started["left_out_openers"], ["Artist 11 - Song 11"])
-        self.assertIn("Song 12", started["opener"])
-        lines = main.format_radio_event(started)
-        self.assertEqual(lines[0], "Station picked: Artist 11 - Song 11")
-        self.assertTrue(lines[1].startswith(f"Opened with: {started['opener']}, not the picked song"))
-        self.assertEqual(lines[2], "Left out as openers: Artist 11 - Song 11")
-        overview = main.build_radio_overview(self.radio(), self.radio()["events"])
-        self.assertIn("Picked song: Artist 11 - Song 11", overview)
-        self.assertIn(f"Opened with: {started['opener']} (one of the favourite's last 3 starts", overview)
-        self.assertIn("Radio mode: favourite '1. Night Drive' starts; its last 1 start(s) opened with ['Artist 11 - Song 11']",
-                      kodi.log_text())
+        self.assertEqual(self.radio()["events"][0]["openers"], ["Artist 21 - Song 21", "Artist 22 - Song 22"])
+        self.assertNotIn("next_openers", self.favourites()[0])  # used up
+
+    def test_a_favourite_saved_before_the_three_levels_keeps_what_it_had(self):
+        self.assertEqual(main.station_opener_level(main.favourite_settings({"vary_opener": True})), 1)  # Narrow
+        self.assertEqual(main.station_opener_level(main.favourite_settings({"vary_opener": False})), 0)  # Off
+        kodi.settings["radio_vary_opener"] = "true"  # Radio's setting, from before
+        self.assertEqual((main.station_opener_level(), main.station_opener_count()), (1, 2))
+        kodi.settings["radio_vary_opener"] = "false"
+        self.assertEqual((main.station_opener_level(), main.station_opener_count()), (0, 0))
+        kodi.settings["radio_vary_opener"] = "2"
+        self.assertEqual((main.station_opener_level(), main.station_opener_count()), (2, 5))
+        kodi.settings["radio_vary_opener"] = "7"
+        self.assertEqual(main.station_opener_level(), 2)
 
     def test_with_vary_first_song_off_a_favourite_opens_with_its_picked_song(self):
-        seed = SONGS[10]
-        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed, "vary_opener": False,
-                                     "recent_openers": [{"file": seed, "label": "a"}]}])
-        self.assertEqual(self.play_favourite(), seed)
-        self.assertEqual(self.play_favourite(), seed)  # every time
-        self.assertEqual(self.openers(), [seed])  # still noted, for when it is turned on again
-        self.assertNotIn("left_out_openers", self.radio()["events"][0])
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]], vary_opener=False)
+        self.assertEqual(self.play_favourite(), SONGS[10])
+        self.assertEqual(self.play_favourite(), SONGS[10])  # every time
+        self.assertEqual(self.openers(), [SONGS[10]])  # still noted
+        self.assertNotIn("openers_why", self.radio()["events"][0])
 
     def test_a_new_favourite_takes_radios_value_and_keeps_it(self):
-        kodi.settings["radio_vary_opener"] = "false"
+        kodi.settings["radio_vary_opener"] = "0"
         seed = self.save_playing_station()
-        self.assertIs(self.favourites()[0]["vary_opener"], False)
-        kodi.settings["radio_vary_opener"] = "true"  # Radio's value changes later: the favourite keeps its own
+        self.assertEqual(self.favourites()[0]["vary_opener"], 0)
+        kodi.settings["radio_vary_opener"] = "2"  # Radio's value changes later: the favourite keeps its own
         self.run_plugin(action="radio_stop")
         self.assertEqual(self.play_favourite(self.favourites()[0]["id"]), seed)
 
     def test_a_favourite_without_its_own_value_follows_radios(self):
-        seed = SONGS[10]
-        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": seed,  # saved before the setting
-                                     "recent_openers": [{"file": seed, "label": "a"}]}])
-        kodi.settings["radio_vary_opener"] = "false"
-        self.assertEqual(self.play_favourite(), seed)
-        kodi.settings["radio_vary_opener"] = "true"
-        self.assertEqual(self.play_favourite(), SONGS[11])
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]])  # saved before the setting
+        kodi.settings["radio_vary_opener"] = "0"
+        self.assertEqual(self.play_favourite(), SONGS[10])
+        kodi.settings["radio_vary_opener"] = "1"
+        self.assertEqual(self.play_favourite(), SONGS[20])
 
     def test_vary_first_song_in_the_station_settings(self):
         kodi.settings["log_radio"] = "true"
-        main.save_radio_favourites([{"id": "f1", "number": 1, "name": "Night Drive", "seed": SONGS[10]}])
+        self.save_favourite()
         kodi.respond("select", 6, 0)  # Vary first song -> Off
         self.run_plugin(action="radio_favourite_settings", id="f1")
         _method, (heading, options), _kwargs = kodi.dialogs("select")[-1]
         self.assertEqual(heading, "Vary first song of 1. Night Drive")
-        self.assertEqual(options, ["Off: it always opens with its picked song",
-                                   "On: not with a song one of its last 3 starts opened with"])
-        self.assertIs(self.favourites()[0]["vary_opener"], False)
-        self.assertIn("Vary first song: off", [line for line, _key in main.favourite_setting_lines(self.favourites()[0])])
-        self.assertIn("'1. Night Drive' always opens with its picked song from its next start on.", kodi.log_text())
+        self.assertEqual(options, [
+            "Off: Always opens with its picked song",
+            "Narrow: Opens with a short run of songs close to its picked song",
+            "Broad: Opens with a longer run of songs close to its picked song, and they repeat less often"])
+        self.assertEqual(self.favourites()[0]["vary_opener"], 0)
+        self.assertIn("Vary first song: Off", [line for line, _key in main.favourite_setting_lines(self.favourites()[0])])
+        self.assertIn("'1. Night Drive' has \"Vary first song\" Off (was Narrow): it always opens with its picked song "
+                      "from its next start on.", kodi.log_text())
         self.run_plugin(action="radio_favourite_info", id="f1")
         overview = kodi.windows[-1].properties["text"]
-        self.assertIn("Vary first song: off", overview)
+        self.assertIn("Vary first song: Off", overview)
         self.assertIn("It always opens with its picked song", overview)
 
-    def test_the_favourites_information_lists_its_recent_openers(self):
-        main.save_radio_favourites([{"id": "f1", "name": "Night Drive", "seed": SONGS[10],
-                                     "recent_openers": [{"file": SONGS[10], "label": "A - One"},
-                                                        {"file": SONGS[11], "label": "B - Two"}]}])
+    def test_broad_in_the_station_settings(self):
+        kodi.settings["log_radio"] = "true"
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]])
+        kodi.respond("select", 6, 2)  # Vary first song -> Broad
+        self.run_plugin(action="radio_favourite_settings", id="f1")
+        self.assertEqual(self.favourites()[0]["vary_opener"], 2)
+        self.assertIn("Vary first song: Broad", [line for line, _key in main.favourite_setting_lines(self.favourites()[0])])
+        self.assertIn("has \"Vary first song\" Broad (was Narrow): it opens with 5 songs chosen and checked in advance "
+                      "from its next start on (songs chosen earlier for 2 still open its next start; the start after it "
+                      "has 5).", kodi.log_text())
         self.run_plugin(action="radio_favourite_info", id="f1")
         overview = kodi.windows[-1].properties["text"]
+        self.assertIn("Vary first song: Broad (5 songs chosen in advance)", overview)
+        self.assertIn("Opens with a longer run of songs close to its picked song, and they repeat less often: each "
+                      "start chooses 5 songs", overview)
+        self.assertEqual(self.play_favourite(), SONGS[20])  # the 2 chosen earlier open it
+
+    def test_the_favourites_information_says_what_its_next_start_opens_with(self):
+        self.save_favourite(chosen=[SONGS[20], SONGS[30]],
+                            recent_openers=[{"file": SONGS[10], "label": "A - One"}, {"file": SONGS[11], "label": "B - Two"}])
+        self.run_plugin(action="radio_favourite_info", id="f1")
+        overview = kodi.windows[-1].properties["text"]
+        self.assertIn(f"Next start opens with: {os.path.basename(SONGS[20])}, {os.path.basename(SONGS[30])} (chosen ",
+                      overview)
         self.assertIn("Opened recently with (the latest last): A - One, B - Two", overview)
+        self.save_favourite()
+        self.run_plugin(action="radio_favourite_info", id="f1")
+        self.assertIn("Next start opens with its picked song: no songs chosen in advance yet",
+                      kodi.windows[-1].properties["text"])
 
     def test_opening_a_favourite_shows_progress_at_once(self):
         self.save_playlist_and_stop()
@@ -468,7 +540,7 @@ class FavouriteStationsTest(RadioBase):
         self.assertEqual((favourite["openness"], favourite["drift"]), (3, 2))
         self.assertEqual(self.radio()["settings"], {"variety": 0, "rejectsize": 0, "openness": 3, "drift": 2,
                                                     "perspective": 0, "borderline": False,
-                                                    "vary_opener": True})
+                                                    "vary_opener": 1})
 
     def test_a_favourite_keeps_its_own_variety_artist_rule_and_borderline(self):
         kodi.settings.update(radio_variety="5", radio_reject_size="4", radio_intent_borderline="true",
@@ -491,7 +563,7 @@ class FavouriteStationsTest(RadioBase):
         _method, (heading, lines), _kwargs = kodi.dialogs("select")[0]
         self.assertEqual(heading, f"Settings of 1. {self.favourites()[0]['name']}")
         self.assertEqual(lines, ["Variety: 0", "Artists: may repeat", "Character: Balanced", "Drift: Drift slowly",
-                                 "Intent: Mixed", "Accept borderline: off", "Vary first song: on"])
+                                 "Intent: Mixed", "Accept borderline: off", "Vary first song: Narrow"])
         self.assertEqual(self.favourites()[0]["variety"], 7)
         self.assertEqual(self.radio()["settings"]["variety"], 7)  # the playing favourite follows
         kodi.respond("select", 5, 1)  # Accept borderline -> On

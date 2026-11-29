@@ -142,10 +142,17 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
-                <setting id="radio_vary_opener" type="boolean" label="30633" help="30634">
+                <setting id="radio_vary_opener" type="integer" label="30633" help="30634">
                     <level>0</level>
-                    <default>true</default>
-                    <control type="toggle"/>
+                    <default>1</default>
+                    <constraints>
+                        <options>
+                            <option label="30635">0</option>
+                            <option label="30636">1</option>
+                            <option label="30637">2</option>
+                        </options>
+                    </constraints>
+                    <control type="spinner" format="string"/>
                 </setting>
             </group>
             <group id="2" label="30431">

@@ -381,7 +381,8 @@ class SoundEngineMixTest(KodiTestCase):
                                                               "outside_years": 9, "years": [1975, 1979],
                                                               "uncertain": 5, "uncertain_passed": 12})
         main.fetch_mix(SEED, 20, {"variety": 0, "rejectsize": 0, "years": (1975, 1979)})
-        self.assertIn("0 the same song again, 12 of uncertain year beyond a quarter of the mix (5 taken))",
+        self.assertIn("0 the same song again, 0 the same recording as the seed, a song of the mix or one left out "
+                      "(another edition, F62), 12 of uncertain year beyond a quarter of the mix (5 taken))",
                       kodi.log_text())
         main.fetch_mix(SEED, 20)
         self.assertIsNone(self.neighbours.call_args[1]["years"])  # any other mix: every year
