@@ -8,7 +8,7 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-11-29
 
 ## Open
 
@@ -47,6 +47,14 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F63 · Radio's "Vary a favourite's first song" loses an Off saved as the old toggle
+
+Found on 2026-11-29 while checking the refills of favourite 28 ("Spliff - Deja Vu"). Since 631481b (2026-11-29) `radio_vary_opener` is a list (0 Off, 1 Narrow, 2 Broad) instead of a toggle. The listener's add-on settings still hold the toggle's `false`, which Kodi can't read as a number: it logs `failed to load value "false" for setting radio_vary_opener` (and `unable to read value of setting`) at every settings read, from the plugin and the service alike, and uses the default, Narrow. `main.station_opener_level` would read `false` as Off, but Kodi never hands it over. So Radio's value is Narrow instead of the listener's Off: a favourite saved now takes Narrow, and a favourite without its own value (saved before I49) varies its first song. Favourites with their own value are not affected (favourite 28 is Off, its own since 18:58).
+
+Fixed in 165b5e2 (2026-11-29): at its start the service rewrites a `true` or `false` of `radio_vary_opener` that Kodi stored as the list's value, `false` as 0 (Off) and `true` as 1 (Narrow, the 2 songs it opened with until then), and logs it (`service.migrate_vary_opener`, like the excerpt steps' migration; a number is left alone, so it runs once in effect). Kodi reads the setting again and the warnings stop. A `true` that is Kodi's default may stay in the file until Kodi saves the settings next (Narrow is the default anyway).
+
+**Test:** `test_settings_layout.VaryOpenerToggleTest.test_an_off_saved_as_the_old_toggle_stays_off`
 
 ### F62 · A station plays its picked song again in other editions
 
