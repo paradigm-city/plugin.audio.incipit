@@ -172,6 +172,34 @@ the opening changes.
 
 The on/off setting "Vary first song" (Radio's and each favourite's, I49) could become a choice between them.
 
+#### I51 · A station's play list as an M3U sidecar
+
+From the listener, 2026-11-28: save what a station has played as an M3U playlist. Today nothing keeps a station's
+full play list. Kodi's playlist and the station's queue keep only the last 10 played songs (`RADIO_BACKLOG_SIZE`,
+`prune_radio_backlog`); the station's history keeps the last 100 played songs' paths only, without titles, for its
+collages (`STATION_HISTORY_SIZE`); `seen` also holds songs that were queued but never played. All of it is replaced
+when the next station starts.
+
+The cleanup stays as it is (the listener's decision). Keeping every played song in Kodi's playlist instead would
+let a refill that finds nothing fitting walk back hundreds of songs for its seed (`refill_seed_offset`), pulling
+the station back to where it was hours ago; make the once-a-second Radio tick read a growing state file and
+playlist (`Playlist.GetItems`); and make a jump back in the playlist replay a long stretch before the next refill.
+
+Idea (the listener's): each station keeps its current history in an M3U sidecar, overwritten each time the
+station starts. A line (`#EXTINF` with the title) is appended when a song starts to play, so the once-a-second
+tick does no more work, and the file holds the whole session, not capped.
+
+Decided by the listener, 2026-11-28:
+
+- **One sidecar per favourite, plus one for an unsaved station.** A favourite's sidecar is overwritten when that
+  favourite starts, the unsaved station's when an unsaved station starts; a favourite's last session stays until
+  the favourite plays again. (A deleted favourite's sidecar goes with it.)
+- **Only the played songs**, not the queued ones.
+- **In the add-on's data folder.** A "Save as" option (on the Radio screen) copies it to Kodi's music playlists
+  (`special://profile/playlists/music/`, listed under Playlists), named after the station and the date.
+
+Each song written and each save go into the Radio log in full.
+
 ### Sound engine
 
 #### I9 · Sound prints in step with Kodi's library
