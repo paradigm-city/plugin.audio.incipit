@@ -1765,9 +1765,9 @@ def apply_radio_start_check(state: dict, plugin, position: int, result: dict) ->
 
 
 def start_next_openers_check(state: dict, plugin) -> None:
-    """Once per start of a favourite with "Vary first song", when its first songs are checked and no refill is due:
-    choose the songs its next start opens with, checked in the background against the picked song's description
-    (main.check_radio_openers), so that start plays no song unchecked. Stations that aren't favourites have no next
+    """Once per start of a favourite with "Vary first song" Narrow or Broad, when its first songs are checked and no
+    refill is due: choose the songs its next start opens with (2 or 5), checked in the background against the picked
+    song's description (main.check_radio_openers), so that start plays no song unchecked. Stations that aren't favourites have no next
     start; a station saved as a favourite while it plays chooses them then."""
     favourite_id = str(state.get("favourite_id") or "")
     if not favourite_id or not state.get("start_checked") or state.get("next_openers_started"):
@@ -1786,9 +1786,9 @@ def start_next_openers_check(state: dict, plugin) -> None:
     # The picked song opens the next start too, unless it opened one of the last starts or played in this one.
     with_picked = plugin.normalize_track_identity(seed) not in set(leave_out)
     key = plugin.next_openers_key(favourite)
-    count = plugin.NEXT_OPENERS
+    count = plugin.station_opener_count(settings)
     log_radio(f"Radio mode: choosing the {count} song(s) favourite {plugin.favourite_title(favourite)!r} opens with "
-              f"next time: "
+              f"next time (\"Vary first song\" {plugin.opener_level_text(settings)}): "
               + ("the picked song first (it didn't open one of the last starts, nor play in this one), then "
                  if with_picked else
                  "not the picked song (it opened one of the last starts, or played in this one); ")
@@ -1803,7 +1803,7 @@ def start_next_openers_check(state: dict, plugin) -> None:
 
 def apply_next_openers_check(state: dict, plugin, result: dict) -> None:
     """Keep the songs the openers check chose with the favourite, for its next start."""
-    chosen = [str(path) for path in result.get("chosen") or []][:plugin.NEXT_OPENERS]
+    chosen = [str(path) for path in result.get("chosen") or []][:plugin.MAX_OPENERS]
     favourite_id = str(result.get("favourite_id") or "")
     if not chosen:
         log_radio("Radio mode: none of the songs for the favourite's next start fitted; it keeps what it had (else "

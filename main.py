@@ -5283,13 +5283,14 @@ def open_radio_station(seed: str, favourite: dict | None, progress, vary_opener:
     openers, why = next_openers(favourite) if vary_opener else ([], "")
     if favourite:
         log_radio(f"Radio mode: favourite {favourite_title(favourite)!r} starts; "
-                  + (f"it opens with the {len(openers)} song(s) its previous start chose and checked in advance for "
-                     f"it ({format_sidecar_ts(favourite.get('next_openers_ts'))}): "
+                  + (f"\"Vary first song\" {opener_level_text(settings)}; it opens with the {len(openers)} song(s) its "
+                     f"previous start chose and checked in advance for it "
+                     f"({format_sidecar_ts(favourite.get('next_openers_ts'))}): "
                      f"{[opener_label(entry) for entry in openers]!r}; the picked song's mix follows, without the "
                      f"picked song." if openers else
                      f"it opens with the picked song ({why})." if vary_opener else
                      "it opens with the picked song ("
-                     + ("\"Vary first song\" is off)." if not station_varies_opener(settings) else
+                     + ("\"Vary first song\" is Off)." if not station_varies_opener(settings) else
                         "started from that song)."))
                   + (f" Its recent openers (the latest last): {[opener_label(entry) for entry in recent_openers(favourite)]!r}"
                      if recent_openers(favourite) else ""))
@@ -8852,7 +8853,7 @@ def save_station_as_favourite() -> None:
         "variety": station_setting_index(settings, "variety"),
         "rejectsize": station_setting_index(settings, "rejectsize"),
         "borderline": station_accepts_borderline(settings),
-        "vary_opener": station_varies_opener(settings),  # Radio's value now: the favourite keeps it
+        "vary_opener": station_opener_level(settings),  # Radio's value now: the favourite keeps it
         "name": station_name(state) or picked or path_to_label(seed),
         "seed": seed,
         "seed_label": picked or path_to_label(seed),
@@ -8917,15 +8918,16 @@ def show_radio_favourite_info(favourite_id: str) -> None:
         f"Drift: {drift}",
         f"Intent: {favourite_perspective_label(station)}"
         + (", borderline accepted" if station_accepts_borderline(favourite_settings(station)) else ""),
-        f"Vary first song: {'on' if station_varies_opener(favourite_settings(station)) else 'off'}",
+        f"Vary first song: {opener_level_text(favourite_settings(station))}",
         f"Saved: {format_sidecar_ts(station.get('saved_ts'))}",
         "",
         "A favourite always starts fresh from its picked song; its name, settings and what it is about stay.",
-        f"Each start chooses {NEXT_OPENERS} songs for the next one and checks them against what the picked song is "
-        f"about (the picked song itself opens them when it didn't open one of the last {RECENT_OPENERS} starts); the "
-        f"next start opens with them, so no song plays unchecked."
+        f"{OPENER_DESCRIPTIONS[station_opener_level(favourite_settings(station))]}: each start chooses "
+        f"{station_opener_count(favourite_settings(station))} songs for the next one and checks them against what the "
+        f"picked song is about (the picked song itself opens them when it didn't open one of the last "
+        f"{RECENT_OPENERS} starts); the next start opens with them, so no song plays unchecked."
         if station_varies_opener(favourite_settings(station))
-        else "It always opens with its picked song (\"Vary first song\" is off).",
+        else "It always opens with its picked song (\"Vary first song\" is Off).",
     ] + favourite_opener_lines(station))
     about = str(station.get("intent") or "").strip() or \
         "Not described yet. The AI describes a station when it checks its first songs."
@@ -8936,11 +8938,17 @@ def show_radio_favourite_info(favourite_id: str) -> None:
 
 
 FAVOURITE_SETTINGS = ("variety", "rejectsize", "openness", "drift", "perspective", "borderline", "vary_opener")
-FAVOURITE_FLAGS = ("borderline", "vary_opener")  # on or off; the others are numbers
+FAVOURITE_FLAGS = ("borderline",)  # on or off; the others are numbers
 
-# A favourite played from its list opens with NEXT_OPENERS songs its previous start chose and checked in advance;
-# the choice leaves out what its last RECENT_OPENERS starts opened with (roadmap I49).
-NEXT_OPENERS = 2
+# "Vary first song" (roadmap I49): Off, Narrow or Broad. A favourite played from its list opens with the songs its
+# previous start chose and checked in advance, OPENER_COUNTS of them; the choice leaves out what its last
+# RECENT_OPENERS starts opened with. A favourite saved before 2026-11-29 has true (Narrow) or false (Off).
+OPENER_LEVELS = ("Off", "Narrow", "Broad")
+OPENER_DESCRIPTIONS = ("Always opens with its picked song",
+                       "Opens with a short run of songs close to its picked song",
+                       "Opens with a longer run of songs close to its picked song, and they repeat less often")
+OPENER_COUNTS = (0, 2, 5)
+MAX_OPENERS = max(OPENER_COUNTS)
 RECENT_OPENERS = 3
 
 
@@ -8953,9 +8961,15 @@ def song_entries(entries) -> list[dict]:
         if isinstance(entries, list) else []
 
 
+def recent_openers_size(favourite: dict | None) -> int:
+    """How many songs a favourite remembers as its recent openers: its last RECENT_OPENERS starts' worth (Narrow's
+    when it is Off, for the picked songs it opened with)."""
+    return RECENT_OPENERS * max(OPENER_COUNTS[1], station_opener_count(favourite_settings(favourite)))
+
+
 def recent_openers(favourite: dict | None) -> list[dict]:
     """The songs a favourite's last RECENT_OPENERS starts opened with, {"file", "label"}, the latest last."""
-    return song_entries((favourite or {}).get("recent_openers"))[-RECENT_OPENERS * NEXT_OPENERS:]
+    return song_entries((favourite or {}).get("recent_openers"))[-recent_openers_size(favourite):]
 
 
 def opener_label(entry: dict) -> str:
@@ -8971,7 +8985,7 @@ def note_start_openers(favourite_id: str, opened: list[dict], used_advance: bool
         return []
     earlier = [entry for entry in recent_openers(station)
                if not any(same_track(entry["file"], song["file"]) for song in opened)]
-    station["recent_openers"] = (earlier + list(opened))[-RECENT_OPENERS * NEXT_OPENERS:]
+    station["recent_openers"] = (earlier + list(opened))[-recent_openers_size(station):]
     if used_advance:
         for key in ("next_openers", "next_openers_key", "next_openers_ts"):
             station.pop(key, None)
@@ -8996,8 +9010,12 @@ NEXT_OPENERS_KEY_LABELS = {"openness": "Character", "perspective": "Intent", "bo
 
 def next_openers(favourite: dict | None) -> tuple[list[dict], str]:
     """The songs a favourite's previous start chose and checked in advance for its next start ({"file", "label"});
-    when there are none to use, why not."""
-    entries = song_entries((favourite or {}).get("next_openers"))[:NEXT_OPENERS]
+    when there are none to use, why not. As many as its "Vary first song" asks for now (songs chosen for Narrow
+    open a Broad start too, before Broad chooses its own)."""
+    count = station_opener_count(favourite_settings(favourite))
+    if not count:
+        return [], "\"Vary first song\" is off"
+    entries = song_entries((favourite or {}).get("next_openers"))[:count]
     if not entries:
         return [], "no songs chosen in advance yet: a start chooses them once its first songs are checked"
     made, now = (favourite or {}).get("next_openers_key") or {}, next_openers_key(favourite)
@@ -9013,7 +9031,7 @@ def save_next_openers(favourite_id: str, entries: list[dict], key: dict) -> bool
     station = next((entry for entry in stations if entry.get("id") == favourite_id), None)
     if not station:
         return False
-    station.update(next_openers=list(entries)[:NEXT_OPENERS], next_openers_key=dict(key),
+    station.update(next_openers=list(entries)[:MAX_OPENERS], next_openers_key=dict(key),
                    next_openers_ts=int(time.time()))
     save_radio_favourites(stations)
     return True
@@ -9048,19 +9066,46 @@ def favourite_settings(favourite: dict | None) -> dict:
     own = {key: favourite[key] for key in FAVOURITE_SETTINGS if key not in FAVOURITE_FLAGS
            and isinstance(favourite.get(key), int) and not isinstance(favourite.get(key), bool)}
     own.update({key: favourite[key] for key in FAVOURITE_FLAGS if isinstance(favourite.get(key), bool)})
+    level = favourite.get("vary_opener")  # 0..2; true (Narrow) or false (Off) when saved before 2026-11-29
+    if isinstance(level, int) and 0 <= int(level) < len(OPENER_LEVELS):
+        own["vary_opener"] = int(level)
     return own
 
 
+def station_opener_level(settings: dict | None = None) -> int:
+    """Radio > Stations > "Vary a favourite's first song" (a favourite's own, if it has one): 0 Off, 1 Narrow,
+    2 Broad (OPENER_LEVELS). Radio's setting was on or off before 2026-11-29: on is Narrow."""
+    if isinstance(settings, dict) and isinstance(settings.get("vary_opener"), int):
+        return max(0, min(len(OPENER_LEVELS) - 1, int(settings["vary_opener"])))
+    raw = str(get_setting("radio_vary_opener", "1") or "").strip().lower()
+    level = {"true": 1, "false": 0}.get(raw)
+    if level is None:
+        try:
+            level = int(raw)
+        except ValueError:
+            level = 1
+    return max(0, min(len(OPENER_LEVELS) - 1, level))
+
+
+def station_opener_count(settings: dict | None = None) -> int:
+    """How many songs a favourite played from its list opens with, chosen and checked in advance (0: Off)."""
+    return OPENER_COUNTS[station_opener_level(settings)]
+
+
 def station_varies_opener(settings: dict | None = None) -> bool:
-    """Radio > Stations > "Vary a favourite's first song" (a favourite's own, if it has one): a favourite played
-    from its list opens with songs its previous start chose and checked in advance (next_openers)."""
-    if isinstance(settings, dict) and isinstance(settings.get("vary_opener"), bool):
-        return settings["vary_opener"]
-    return get_setting_bool("radio_vary_opener", True)
+    """A favourite played from its list opens with songs its previous start chose and checked in advance
+    (next_openers): "Vary first song" is Narrow or Broad."""
+    return station_opener_count(settings) > 0
+
+
+def opener_level_text(settings: dict | None) -> str:
+    """"Narrow (2 songs chosen in advance)", for a favourite's information and the log."""
+    level = station_opener_level(settings)
+    return OPENER_LEVELS[level] + (f" ({OPENER_COUNTS[level]} songs chosen in advance)" if OPENER_COUNTS[level] else "")
 
 
 def favourite_flag(settings: dict | None, key: str) -> bool:
-    return station_accepts_borderline(settings) if key == "borderline" else station_varies_opener(settings)
+    return station_accepts_borderline(settings)
 
 
 def artist_rule_label(window: int) -> str:
@@ -9091,7 +9136,7 @@ def favourite_setting_lines(station: dict) -> list[tuple[str, str]]:
             (f"Drift: {drift}", "drift"),
             (f"Intent: {favourite_perspective_label(station)}", "perspective"),
             (f"Accept borderline: {'on' if station_accepts_borderline(settings) else 'off'}", "borderline"),
-            (f"Vary first song: {'on' if station_varies_opener(settings) else 'off'}", "vary_opener")]
+            (f"Vary first song: {OPENER_LEVELS[station_opener_level(settings)]}", "vary_opener")]
 
 
 def choose_favourite_setting(favourite_id: str) -> None:
@@ -9133,18 +9178,19 @@ def change_favourite_setting(favourite_id: str, key: str) -> None:
     if not station:
         return
     current = favourite_flag(favourite_settings(station), key) if key in FAVOURITE_FLAGS else \
+        station_opener_level(favourite_settings(station)) if key == "vary_opener" else \
         station_setting_index(favourite_settings(station), key)
     heading = f"{({'perspective': 'Intent'}).get(key, key.capitalize())} of {plain(favourite_title(station))}"
     if key in FAVOURITE_FLAGS:
-        heading, options = {
-            "borderline": (f"Accept borderline for {plain(favourite_title(station))}",
-                           ["Off: only songs the AI says fit", "On: also songs it calls borderline"]),
-            "vary_opener": (f"Vary first song of {plain(favourite_title(station))}",
-                            ["Off: it always opens with its picked song",
-                             f"On: with {NEXT_OPENERS} songs its previous start chose and checked"]),
-        }[key]
+        heading, options = (f"Accept borderline for {plain(favourite_title(station))}",
+                            ["Off: only songs the AI says fit", "On: also songs it calls borderline"])
         choice = xbmcgui.Dialog().select(heading, options, preselect=1 if current else 0)
         choice = None if choice is None or choice < 0 else choice == 1
+    elif key == "vary_opener":
+        options = [f"{name}: {text}" for name, text in zip(OPENER_LEVELS, OPENER_DESCRIPTIONS)]
+        choice = xbmcgui.Dialog().select(f"Vary first song of {plain(favourite_title(station))}", options,
+                                         preselect=current)
+        choice = None if choice is None or choice < 0 or choice >= len(OPENER_LEVELS) else choice
     elif key == "variety":
         choice = dialog_slider_int(current, "Variety 0..9", 0, 9, 1)
     elif key == "rejectsize":
@@ -9160,9 +9206,13 @@ def change_favourite_setting(favourite_id: str, key: str) -> None:
         return
     station[key] = choice
     if key == "vary_opener":
-        log_radio(f"Radio mode: favourite {favourite_title(station)!r} "
-                  + (f"opens with {NEXT_OPENERS} songs chosen and checked in advance from its next start on."
-                     if choice else "always opens with its picked song from its next start on."))
+        log_radio(f"Radio mode: favourite {favourite_title(station)!r} has \"Vary first song\" "
+                  f"{OPENER_LEVELS[choice]} (was {OPENER_LEVELS[current]}): "
+                  + (f"it opens with {OPENER_COUNTS[choice]} songs chosen and checked in advance from its next start "
+                     f"on" + (f" (songs chosen earlier for {OPENER_COUNTS[current]} still open its next start; the "
+                              f"start after it has {OPENER_COUNTS[choice]})" if 0 < OPENER_COUNTS[current] < OPENER_COUNTS[choice]
+                              and station.get("next_openers") else "") + "."
+                     if OPENER_COUNTS[choice] else "it always opens with its picked song from its next start on."))
     if key == "perspective" and station.get("intent"):  # its description was from the old perspective
         log_radio(f"Radio mode: favourite {favourite_title(station)!r} has a new perspective; its saved description "
                   f"is dropped (the AI describes the picked song again at its next start): {station['intent']!r}")
@@ -9176,8 +9226,8 @@ def change_favourite_setting(favourite_id: str, key: str) -> None:
 
 
 def play_radio_favourite(favourite_id: str) -> None:
-    """A favourite always starts fresh from its picked song. With "Vary first song" (its own, else Radio's) it
-    opens with NEXT_OPENERS songs its previous start chose and checked in advance (open_radio_station)."""
+    """A favourite always starts fresh from its picked song. With "Vary first song" Narrow or Broad (its own, else
+    Radio's) it opens with the songs its previous start chose and checked in advance (open_radio_station)."""
     favourite = find_radio_favourite(favourite_id=favourite_id)
     if not favourite:
         notify("This favourite station no longer exists.", xbmcgui.NOTIFICATION_WARNING)
