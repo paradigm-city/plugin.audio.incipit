@@ -281,7 +281,8 @@ class FavouriteStationsTest(RadioBase):
         self.assertEqual(favourite["name"], self.radio()["events"][0]["seed"])  # no AI name: the picked song
         self.assertNotified(f"Saved as favourite station: 1. {favourite['name']}")
         self.assertEqual(self.radio()["favourite_id"], favourite["id"])
-        self.assertEqual(self.menu(), ["Scan again", "Station information", "Favourite stations (1)", "Stop radio"])
+        self.assertEqual(self.menu(), ["Scan again", "Station information", "Favourite stations (1)",
+                                       "Recent stations (1)", "Stop radio"])
 
     def test_a_station_is_saved_once(self):
         self.save_playing_station()
@@ -523,7 +524,7 @@ class FavouriteStationsTest(RadioBase):
     def test_the_list_and_its_context_menu(self):
         self.save_playing_station()
         self.run_plugin(action="radio_stop")
-        self.assertEqual(self.menu(), ["Scan stations", "Favourite stations (1)"])
+        self.assertEqual(self.menu(), ["Scan stations", "Favourite stations (1)", "Recent stations (1)"])
         kodi.directory_items.clear()
         self.run_plugin(action="radio_favourites")
         (url, item, is_folder), = kodi.directory_items
