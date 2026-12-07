@@ -4606,7 +4606,9 @@ def add_saved_mix_date_item(date_key: str, cache_paths: list[str]) -> None:
     )
 
 
-def add_saved_mix_item(cache_path: str) -> None:
+def add_saved_mix_item(cache_path: str, playing: str | None = None) -> None:
+    """A saved mix in its date's folder; playing: the playing mix's file (looked up when not given)."""
+    playing = playing_mix_cache_path() if playing is None else playing
     tracks = load_mix_by_cache_path(cache_path)
     meta = get_saved_mix_metadata(cache_path, tracks)
     label = format_saved_mix_label(meta)
@@ -4623,23 +4625,23 @@ def add_saved_mix_item(cache_path: str) -> None:
     if inconsistent:
         list_item.setProperty("MusicIP.Inconsistent", "true")
 
-    context_items = [
-        ("Information", f"RunPlugin({addon_url(action='mix_info', cache_path=cache_path, nonce=new_nonce())})"),
-        ("Check consistency", build_check_mix_action(cache_path)),
-    ]
+    maintenance = []
     repair_readiness = {}
     if inconsistent:
         repair_readiness = get_or_update_mix_repair_readiness(cache_path, tracks, meta)
         if is_repair_ready(repair_readiness):
-            context_items.append(("Auto-repair this mix", build_repair_mix_action(cache_path)))
+            maintenance.append(("Auto-repair this mix", build_repair_mix_action(cache_path)))
         else:
-            context_items.append((
+            maintenance.append((
                 repair_readiness_action_label(repair_readiness),
                 build_update_library_before_repair_action(cache_path),
             ))
-    context_items.append(("Checks...", build_mix_assist_action("mix_assist_menu", cache_path)))
-    context_items.append(("Delete this mix", build_cleanup_saved_mix_action(cache_path)))
-    list_item.addContextMenuItems(context_items)
+    now_playing = bool(playing) and canonical_audio_path(playing) == canonical_audio_path(cache_path)
+    if now_playing:  # the playing icon, as in the other lists; its collage stays the thumbnail
+        list_item.setArt({"icon": media_icon(PLAYING_ICON)})
+    list_item.addContextMenuItems(mix_context_menu(
+        cache_path, playing=now_playing, recent=recent_mix_entry(cache_path), maintenance=maintenance,
+        remove=("Remove from saved mixes", build_cleanup_saved_mix_action(cache_path))))
 
     updated_ts = int(meta.get("updated_ts") or 0)
     detail_parts: list[str] = [album["seed_label"]] if album["seed_label"] else []
@@ -4776,26 +4778,106 @@ def discovery_status() -> str:
 PLAYING_ICON = "playing-red"  # the first screen's entry for what plays: Current mix, Playing mix, Current station
 
 
+# --- Context menus of stations and mixes: one shape for each kind, wherever an entry is listed -------------------
+# (The listener's wish, 2026-12-07: "as much consistency as possible for all radio station and mix type items".)
+# Every station (Current station, Favourite stations, Recent stations) and every mix (Current mix, Playing mix,
+# Saved mixes, Recent mixes) offers the same entries in the same order, each where it applies:
+#   Resume where it left off · Play from the start · Open the mix · Information · Save mix / Save as favourite
+#   station · Checks... / Station settings... · Rename · Check consistency (and a mix's repair) · Scan again ·
+#   Stop radio · Remove from <the list>
+# What plays is neither resumed nor started again; only what plays has Scan again and Stop radio; "Remove from
+# <the list>" is the list's own and asks first. The Info key opens the same information as "Information".
+
+def station_context_menu(playing: bool = False, favourite: dict | None = None, recent: dict | None = None,
+                         info: dict | None = None, remove: tuple[str, str] | None = None) -> list[tuple[str, str]]:
+    """A station's context menu. favourite: the favourite it is (as saved now); recent: its entry among the recent
+    stations; info: the query of its information; remove: (label, action) of its list's removal."""
+    favourite_id = str((favourite or {}).get("id") or "")
+    recent_id = str((recent or {}).get("id") or "")
+    menu = []
+    if not playing and recent_id:
+        menu.append(("Resume where it left off", run_plugin_url(action="radio_resume_recent", id=recent_id,
+                                                                nonce=new_nonce())))
+    if not playing and (favourite_id or recent_id):
+        menu.append(("Play from the start",
+                     run_plugin_url(action="radio_play_favourite", id=favourite_id, nonce=new_nonce()) if favourite_id
+                     else run_plugin_url(action="radio_restart_recent", id=recent_id, nonce=new_nonce())))
+    if info:
+        menu.append(("Information", run_plugin_url(**info, nonce=new_nonce())))
+    if not favourite_id and (playing or recent_id):
+        menu.append(("Save as favourite station",
+                     run_plugin_url(action="radio_save_favourite", nonce=new_nonce()) if playing
+                     else run_plugin_url(action="radio_save_recent", id=recent_id, nonce=new_nonce())))
+    if favourite_id:
+        menu.append(("Station settings...",
+                     run_plugin_url(action="radio_favourite_settings", id=favourite_id, nonce=new_nonce())))
+        menu.append(("Rename", run_plugin_url(action="radio_rename_favourite", id=favourite_id, nonce=new_nonce())))
+    if playing:
+        menu.append(("Scan again", run_plugin_url(action="radio_retune", nonce=new_nonce())))
+        menu.append(("Stop radio", run_plugin_url(action="radio_stop", nonce=new_nonce())))
+    if remove and not playing:
+        menu.append(remove)
+    return menu
+
+
+def mix_context_menu(cache_path: str, playing: bool = False, recent: dict | None = None, open_mix: bool = False,
+                     maintenance: list[tuple[str, str]] | None = None,
+                     remove: tuple[str, str] | None = None) -> list[tuple[str, str]]:
+    """A mix's context menu. recent: its entry among the recent mixes; open_mix: where a click doesn't open it
+    already; maintenance: a saved mix's repair entries, after "Check consistency"; remove: (label, action) of its
+    list's removal. A mix whose files are gone (an unsaved mix a new one replaced) can only be resumed or played
+    from the start: both restore it first."""
+    exists = bool(cache_path) and bool(xbmcvfs.exists(cache_path))
+    saved = exists and is_mix_saved(load_json_file(mix_meta_path_from_cache_path(cache_path)))
+    recent_id = str((recent or {}).get("id") or "")
+    menu = []
+    if not playing and recent_id:
+        menu.append(("Resume where it left off", run_plugin_url(action="mix_resume_recent", id=recent_id,
+                                                                nonce=new_nonce())))
+    if not playing and (exists or recent_id):
+        menu.append(("Play from the start",
+                     run_plugin_url(action="mix_play", cache_path=cache_path, nonce=new_nonce()) if exists
+                     else run_plugin_url(action="mix_resume_recent", id=recent_id, start="1", nonce=new_nonce())))
+    if open_mix and exists:
+        menu.append(("Open the mix", f"Container.Update({build_saved_browse_url(cache_path)})"))
+    if exists:
+        menu.append(("Information", run_plugin_url(action="mix_info", cache_path=cache_path, nonce=new_nonce())))
+        if not saved:
+            menu.append(("Save mix", build_save_mix_action(cache_path)))
+        menu.append(("Checks...", build_mix_assist_action("mix_assist_menu", cache_path)))
+        if saved:
+            menu.append(("Rename", run_plugin_url(action="mix_rename", cache_path=cache_path, nonce=new_nonce())))
+        menu.append(("Check consistency", build_check_mix_action(cache_path)))
+        menu += list(maintenance or [])
+    if remove and not playing:
+        menu.append(remove)
+    return menu
+
+
+def recent_mix_entry(cache_path: str) -> dict | None:
+    """The mix's entry among the recent mixes, if it has one."""
+    return recent_store.find(recent_mixes_folder(), recent_mix_id(cache_path)) if cache_path else None
+
+
+def recent_favourite_entry(favourite_id: str) -> dict | None:
+    """The favourite's entry among the recent stations (its latest session), if it has one."""
+    return next((entry for entry in recent_store.entries(recent_stations_folder())
+                 if favourite_id and entry.get("favourite_id") == favourite_id), None)
+
+
 def add_current_mix_item(cache_path: str, label: str = "Current mix", playing: bool = False) -> None:
     """ "Current mix": the newest mix, named by its seed until it is saved (on the first screen while it plays,
     else in Mix mode). label "Playing mix": a saved mix that plays and is not the current mix. playing: on the
     first screen, with the red playing icon."""
     tracks = load_mix_by_cache_path(cache_path)
     meta = get_saved_mix_metadata(cache_path, tracks)
-    saved = is_mix_saved(meta)
     item = xbmcgui.ListItem(label=label, offscreen=True)
     apply_music_metadata(item, label)
     apply_saved_mix_info_metadata(item, cache_path)
     set_item_icon(item, media_icon(PLAYING_ICON) if playing else CURRENT_MIX_ICON)
     item.setProperty("IsPlayable", "false")
     set_second_line(item, plain(current_mix_status(meta, tracks)))
-    context_items = [] if saved else [("Save mix", build_save_mix_action(cache_path))]
-    context_items += [
-        ("Information", run_plugin_url(action="mix_info", cache_path=cache_path, nonce=new_nonce())),
-        ("Check consistency", build_check_mix_action(cache_path)),
-        ("Checks...", build_mix_assist_action("mix_assist_menu", cache_path)),
-    ]
-    item.addContextMenuItems(context_items)
+    item.addContextMenuItems(mix_context_menu(cache_path, playing=playing, recent=recent_mix_entry(cache_path)))
     add_directory_item(HANDLE, build_saved_browse_url(cache_path), item, isFolder=True)
 
 
@@ -4812,12 +4894,8 @@ def add_current_station_item(state: dict) -> None:
     item.setProperty("IsPlayable", "false")
     set_second_line(item, plain(current_station_status(state)))
     set_station_info_action(item)
-    context_items = [("Station information", run_plugin_url(action="radio_info", nonce=new_nonce()))]
-    if not state.get("favourite_id"):
-        context_items.append(("Save as favourite station", run_plugin_url(action="radio_save_favourite", nonce=new_nonce())))
-    context_items += [("Scan again", run_plugin_url(action="radio_retune", nonce=new_nonce())),
-                      ("Stop radio", run_plugin_url(action="radio_stop", nonce=new_nonce()))]
-    item.addContextMenuItems(context_items)
+    favourite = find_radio_favourite(favourite_id=str(state["favourite_id"])) if state.get("favourite_id") else None
+    item.addContextMenuItems(station_context_menu(playing=True, favourite=favourite, info={"action": "radio_info"}))
     add_directory_item(HANDLE, addon_url(action="radio_info"), item, isFolder=False)
 
 
@@ -5756,9 +5834,10 @@ def show_saved_mixes_by_date(date_key: str) -> None:
         end_directory(HANDLE, cacheToDisc=False)
         return
 
+    playing = playing_mix_cache_path()
     for cache_path in selected:
         try:
-            add_saved_mix_item(cache_path)
+            add_saved_mix_item(cache_path, playing)
         except Exception as exc:
             log_mixing(f"Skipping invalid stored mix {cache_path}: {exc}", xbmc.LOGDEBUG)
 
@@ -8889,22 +8968,40 @@ def show_recent_stations() -> None:
             second += f" | {when}" if when else ""
         set_second_line(item, plain(second))
         item.setProperty("IsPlayable", "false")
-        context = []
-        if now_playing:
-            item.setProperty("MusicIP.InfoAction", addon_url(action="radio_info"))
-            url = addon_url(action="radio_info")
-            context.append(("Station information", run_plugin_url(action="radio_info", nonce=new_nonce())))
-        else:
-            url = addon_url(action="radio_resume_recent", id=entry["id"], nonce=new_nonce())
-            context.append(("Resume where it left off", f"RunPlugin({url})"))
-        context.append(("Start afresh from its picked song",
-                        run_plugin_url(action="radio_restart_recent", id=entry["id"], nonce=new_nonce())))
-        if not now_playing:
-            context.append(("Remove from recent stations",
-                            run_plugin_url(action="radio_remove_recent", id=entry["id"], nonce=new_nonce())))
-        item.addContextMenuItems(context)
+        info = {"action": "radio_info"} if now_playing else {"action": "radio_recent_info", "id": entry["id"]}
+        item.setProperty("MusicIP.InfoAction", addon_url(**info))
+        url = addon_url(**info) if now_playing else addon_url(action="radio_resume_recent", id=entry["id"],
+                                                               nonce=new_nonce())
+        favourite = find_radio_favourite(favourite_id=str(entry["favourite_id"])) if entry.get("favourite_id") else None
+        item.addContextMenuItems(station_context_menu(
+            playing=now_playing, favourite=favourite, recent=entry, info=info,
+            remove=("Remove from recent stations",
+                    run_plugin_url(action="radio_remove_recent", id=entry["id"], nonce=new_nonce()))))
         add_directory_item(HANDLE, url, item, isFolder=False)
     end_directory(HANDLE, cacheToDisc=False)
+
+
+def show_recent_station_info(entry_id: str) -> None:
+    """A recent station's information as it left off (the playing one's is the station's own)."""
+    if playing_recent_id() == entry_id:
+        show_radio_info()
+        return
+    folder = recent_stations_folder()
+    entry = recent_store.find(folder, entry_id)
+    snapshot = recent_store.snapshot(folder, entry_id) if entry else {}
+    if not entry or not snapshot.get("seed"):
+        notify("This station is no longer in the list.", xbmcgui.NOTIFICATION_WARNING)
+        return
+    state = dict(snapshot, phase="off", stopped_ts=int(entry.get("last_ts") or snapshot.get("stopped_ts") or 0),
+                 stop_reason=str(entry.get("ended") or snapshot.get("stop_reason") or ""),
+                 current_label=str(entry.get("current_label") or snapshot.get("current_label") or ""),
+                 current_seconds=int(entry.get("current_seconds") or 0))
+    if entry.get("favourite_id"):
+        favourite = find_radio_favourite(favourite_id=str(entry["favourite_id"]))
+        state["name"] = str(favourite.get("name") or "") if favourite else ""
+    title = recent_station_title(entry)
+    show_info_window(title, radio_facts(state), radio_info_tabs(state),
+                     lambda: show_info_pages(title, radio_info_pages(state)))
 
 
 def resume_recent_station(entry_id: str) -> None:
@@ -9031,6 +9128,14 @@ def restart_recent_station(entry_id: str) -> None:
 
 
 def remove_recent_station(entry_id: str) -> None:
+    entry = recent_store.find(recent_stations_folder(), entry_id)
+    if not entry:
+        xbmc.executebuiltin("Container.Refresh")
+        return
+    note = " The favourite station stays." if entry.get("favourite_id") else ""
+    if not xbmcgui.Dialog().yesno("Recent stations", plain(
+            f"Remove \"{recent_station_title(entry)}\" from the recent stations? It can't be resumed then.{note}")):
+        return
     removed = recent_store.remove(recent_stations_folder(), entry_id)
     if removed:
         forget_recent_pictures(removed)
@@ -9274,19 +9379,16 @@ def show_recent_mixes() -> None:
         set_second_line(item, plain(second + ("" if saved else " | not saved")))
         item.setProperty("IsPlayable", "false")
         cache_path = str(entry.get("cache_path") or "")
-        context = []
         if now_playing:
             url, folder = build_saved_browse_url(cache_path), True
         else:
             url, folder = addon_url(action="mix_resume_recent", id=entry["id"], nonce=new_nonce()), False
-            context.append(("Resume where it left off", f"RunPlugin({url})"))
         if exists:
-            context.append(("Open the mix", f"Container.Update({build_saved_browse_url(cache_path)})"))
             item.setProperty("MusicIP.InfoAction", addon_url(action="mix_info", cache_path=cache_path))
-        if not now_playing:
-            context.append(("Remove from recent mixes",
-                            run_plugin_url(action="mix_remove_recent", id=entry["id"], nonce=new_nonce())))
-        item.addContextMenuItems(context)
+        item.addContextMenuItems(mix_context_menu(
+            cache_path, playing=now_playing, recent=entry, open_mix=not now_playing,
+            remove=("Remove from recent mixes",
+                    run_plugin_url(action="mix_remove_recent", id=entry["id"], nonce=new_nonce()))))
         add_directory_item(HANDLE, url, item, isFolder=folder)
     end_directory(HANDLE, cacheToDisc=False)
 
@@ -9315,9 +9417,10 @@ def restore_recent_mix(cache_path: str, snapshot: dict) -> list[str]:
     return tracks
 
 
-def resume_recent_mix(entry_id: str) -> None:
+def resume_recent_mix(entry_id: str, from_start: bool = False) -> None:
     """Pick up a recent mix where it left off: the mix as it is now (restored first when its files are gone) from
-    the song it was playing, at the point it had reached."""
+    the song it was playing, at the point it had reached. from_start: from its first song ("Play from the start" of
+    a mix whose files are gone: it is restored all the same)."""
     folder = recent_mixes_folder()
     entry = recent_store.find(folder, entry_id)
     snapshot = recent_store.snapshot(folder, entry_id) if entry else {}
@@ -9338,11 +9441,13 @@ def resume_recent_mix(entry_id: str) -> None:
         notify(f"The mix could not be resumed: {exc}", xbmcgui.NOTIFICATION_ERROR)
         log_mixing(f"Recent mixes: resuming {entry_id!r} failed: {exc}", xbmc.LOGERROR)
         return
-    position = mix_song_position(tracks, str(entry.get("current_song") or ""), entry.get("position"))
-    moved = canonical_audio_path(tracks[position]) != canonical_audio_path(str(entry.get("current_song") or ""))
+    position = 0 if from_start else mix_song_position(tracks, str(entry.get("current_song") or ""), entry.get("position"))
+    moved = not from_start and canonical_audio_path(tracks[position]) != canonical_audio_path(str(entry.get("current_song") or ""))
     metadata_list = collect_mix_track_metadata(tracks, allow_live_lookup=True, include_player_metadata=False)
-    seconds = 0 if moved else int(entry.get("current_seconds") or 0)
+    seconds = 0 if moved or from_start else int(entry.get("current_seconds") or 0)
     position, seconds, how = resume_point([{"file": track} for track in tracks], position, seconds, metadata_list)
+    if from_start:
+        how = "from its first song, as asked"
     if moved:
         how = (f"with the song now at its place {position + 1}: the one it was playing "
                f"({entry.get('current_label')!r}) is no longer in the mix")
@@ -9359,18 +9464,53 @@ def resume_recent_mix(entry_id: str) -> None:
         log_mixing(f"Recent mixes: playing {entry_id!r} failed: {exc}", xbmc.LOGERROR)
         return
     label = mix_track_label_from_meta(load_json_file(mix_meta_path_from_cache_path(cache_path)), tracks[position])
-    record_mix_history(cache_path, "resumed", song=label, seconds=seconds,
-                       left_ts=int(entry.get("last_ts") or 0), left_why=str(entry.get("ended") or ""))
-    log_mixing(f"Recent mixes: resumed {name!r} ({entry_id}, {os.path.basename(cache_path)}"
+    if not from_start:  # played from the start, it is played as from its listing (restored, if so, is recorded)
+        record_mix_history(cache_path, "resumed", song=label, seconds=seconds,
+                           left_ts=int(entry.get("last_ts") or 0), left_why=str(entry.get("ended") or ""))
+    log_mixing(f"Recent mixes: {'played' if from_start else 'resumed'} {name!r} ({entry_id}, {os.path.basename(cache_path)}"
                + ("" if exists else ", restored from its snapshot as the current mix, not saved")
                + f") {how}: {label!r}, song {position + 1} of {len(tracks)}; it had stopped "
                f"{format_sidecar_ts(entry.get('last_ts'))} ({mix_end_text(entry.get('ended'))}).", xbmc.LOGINFO)
-    remember_mix(cache_path, tracks[position], seconds, "resumed")
-    notify(plain(f"Resuming {name}."))
+    remember_mix(cache_path, tracks[position], seconds, "played from the start" if from_start else "resumed")
+    notify(plain(f"{'Playing' if from_start else 'Resuming'} {name}."))
     try:
         xbmc.executebuiltin(f"Container.Update({build_saved_browse_url(cache_path)},replace)")
     except Exception as exc:
         log_mixing(f"Recent mixes: could not show the resumed mix: {exc}", xbmc.LOGWARNING)
+
+
+def play_mix_from_start(cache_path: str) -> None:
+    """ "Play from the start" of a mix (saved, current or recent): the whole mix from its first song, then its
+    listing, as after a new mix. The playing mix isn't started again."""
+    if not cache_path or not xbmcvfs.exists(cache_path):
+        notify("This mix no longer exists.", xbmcgui.NOTIFICATION_WARNING)
+        return
+    tracks = load_mix_by_cache_path(cache_path)
+    name = mix_name(get_saved_mix_metadata(cache_path, tracks)) or os.path.basename(cache_path)
+    if not tracks:
+        notify(plain(f"{name} has no songs."), xbmcgui.NOTIFICATION_WARNING)
+        return
+    if canonical_audio_path(cache_path) == canonical_audio_path(playing_mix_cache_path() or ""):
+        notify(plain(f"Already playing: {name}"))
+        return
+    metadata_list = collect_mix_track_metadata(tracks, allow_live_lookup=True, include_player_metadata=False)
+    end_discovery_for_station("mix_started")
+    try:
+        play_tracks_as_music_playlist(tracks, metadata_list)
+        enqueue_metadata_refresh_for_tracks(tracks, cache_path=cache_path, metadata_list=metadata_list,
+                                            reason_context="play_mix")
+    except Exception as exc:
+        notify(f"The mix could not be played: {exc}", xbmcgui.NOTIFICATION_ERROR)
+        log_mixing(f"Play from the start: {os.path.basename(cache_path)!r} failed: {exc}", xbmc.LOGERROR)
+        return
+    log_mixing(f"Play from the start: {name!r} ({os.path.basename(cache_path)}), {len(tracks)} song(s), from "
+               f"{mix_track_label_from_meta(load_json_file(mix_meta_path_from_cache_path(cache_path)), tracks[0])!r}; "
+               f"the service keeps it among the recent mixes as it plays.", xbmc.LOGINFO)
+    notify(plain(f"Playing {name}."))
+    try:
+        xbmc.executebuiltin(f"Container.Update({build_saved_browse_url(cache_path)},replace)")
+    except Exception as exc:
+        log_mixing(f"Play from the start: could not show the mix: {exc}", xbmc.LOGWARNING)
 
 
 def take_mix_resume_point() -> dict:
@@ -9386,6 +9526,16 @@ def take_mix_resume_point() -> dict:
 
 
 def remove_recent_mix(entry_id: str) -> None:
+    entry = recent_store.find(recent_mixes_folder(), entry_id)
+    if not entry:
+        xbmc.executebuiltin("Container.Refresh")
+        return
+    name, saved, exists = recent_mix_info(entry)
+    note = " The saved mix stays." if saved and exists else \
+        " It isn't saved and its files are gone, so it is gone for good." if not exists else ""
+    if not xbmcgui.Dialog().yesno("Recent mixes", plain(
+            f"Remove \"{name}\" from the recent mixes? It can't be resumed then.{note}")):
+        return
     removed = recent_store.remove(recent_mixes_folder(), entry_id)
     if removed:
         forget_recent_pictures(removed)
@@ -9599,6 +9749,51 @@ def save_station_as_favourite() -> None:
     if existing:
         notify(plain(f"Already a favourite: {favourite_title(existing)}"))
         return
+    favourite = add_favourite_from_state(state, str(state.get("station_cover") or ""),
+                                         str(state.get("station_fanart") or ""))
+    state.update(favourite_id=favourite["id"], name=favourite["name"], settings=favourite_settings(favourite),
+                 ui_refresh_requested=True)
+    remember_station(state, "saved as a favourite")  # its recent entry becomes the favourite
+    save_radio_state(state)
+    notify(plain(f"Saved as favourite station: {favourite_title(favourite)}"))
+    replace_with_radio_mode_menu()
+
+
+def save_recent_station_as_favourite(entry_id: str) -> None:
+    """A recent station that doesn't play, saved as a favourite from its last state (as "Save as favourite station"
+    saves a playing one): its entry becomes the favourite's, where it is in the list."""
+    folder = recent_stations_folder()
+    entry = recent_store.find(folder, entry_id)
+    state = recent_store.snapshot(folder, entry_id) if entry else {}
+    seed = str(state.get("seed") or "")
+    if not entry or not seed:
+        notify("This station is no longer in the list.", xbmcgui.NOTIFICATION_WARNING)
+        return
+    if playing_recent_id() == entry_id:
+        save_station_as_favourite()
+        return
+    existing = find_radio_favourite(seed=seed)
+    if existing:
+        notify(plain(f"Already a favourite: {favourite_title(existing)}"))
+        return
+    favourite = add_favourite_from_state(state, str(entry.get("cover") or ""), str(entry.get("fanart") or ""))
+    state.update(favourite_id=favourite["id"], name=favourite["name"], settings=favourite_settings(favourite))
+    try:
+        recent_store.write_json(recent_store.snapshot_path(folder, entry_id), state)
+        recent_store.update(folder, entry_id, favourite_id=favourite["id"], name=favourite["name"])
+    except OSError as exc:
+        log_radio(f"Recent stations: could not mark {entry_id!r} as favourite {favourite['id']}: {exc}", xbmc.LOGWARNING)
+    log_radio(f"Recent stations: {entry.get('seed_label')!r} ({entry_id}) saved as favourite {favourite['id']} "
+              f"{favourite_title(favourite)!r} from the recent stations, with its settings as it left off; its entry is "
+              f"the favourite's now.", xbmc.LOGINFO)
+    notify(plain(f"Saved as favourite station: {favourite_title(favourite)}"))
+    xbmc.executebuiltin("Container.Refresh")
+
+
+def add_favourite_from_state(state: dict, cover: str, fanart: str) -> dict:
+    """A new favourite from a station's state (playing, or as a recent station left off), with the pictures as its
+    artwork. Returns it."""
+    seed = str(state.get("seed") or "")
     picked = next((event.get("seed") for event in state.get("events") or [] if event.get("kind") == "started"), "")
     settings = state.get("settings") if isinstance(state.get("settings"), dict) else {}
     opener = state.get("opener") if isinstance(state.get("opener"), dict) and state["opener"].get("file") else None
@@ -9622,41 +9817,42 @@ def save_station_as_favourite() -> None:
         **({"recent_openers": [opener]} if opener else {}),
     }
     save_radio_favourites(stations + [favourite])
-    save_favourite_artwork(favourite["id"], str(state.get("station_cover") or ""), str(state.get("station_fanart") or ""))
-    state.update(favourite_id=favourite["id"], name=favourite["name"], settings=favourite_settings(favourite),
-                 ui_refresh_requested=True)
-    remember_station(state, "saved as a favourite")  # its recent entry becomes the favourite
-    save_radio_state(state)
-    notify(plain(f"Saved as favourite station: {favourite_title(favourite)}"))
-    replace_with_radio_mode_menu()
+    save_favourite_artwork(favourite["id"], cover, fanart)
+    return find_radio_favourite(favourite_id=favourite["id"]) or favourite
 
 
 def show_radio_favourites() -> None:
+    """The favourite stations by number: a click starts one fresh from its picked song; the playing one opens its
+    information, as everywhere."""
     xbmcplugin.setPluginCategory(HANDLE, "Favourite stations")
     xbmcplugin.setContent(HANDLE, "files")
     keep_second_lines()
+    state = get_radio_state() if radio_phase() == "playing" else {}
+    playing_id = str(state.get("favourite_id") or "")
     for station in sorted(load_radio_favourites(), key=lambda entry: entry["number"]):
         label = plain(favourite_title(station))
         item = xbmcgui.ListItem(label=label, offscreen=True)
         apply_music_metadata(item, label)
-        set_item_icon(item, media_icon("radio"))
+        now_playing = station["id"] == playing_id
+        set_item_icon(item, media_icon(PLAYING_ICON if now_playing else "radio"))
         artwork = {key: path for key, path in (("thumb", favourite_artwork(station, "cover")),
                                                  ("fanart", favourite_artwork(station, "fanart"))) if path}
         if artwork:  # its most recent collage
             item.setArt(artwork)
         openness, drift = favourite_setting_labels(station)
-        set_second_line(item, plain(f"{station.get('seed_label') or ''} | {openness} | {drift}"))
+        second = f"{station.get('seed_label') or ''} | {openness} | {drift}"
+        if now_playing:
+            second = f"Playing now: {state.get('current_label') or ''} | {openness} | {drift}"
+        set_second_line(item, plain(second))
         item.setProperty("IsPlayable", "false")
-        item.addContextMenuItems([
-            ("Information", f"RunPlugin({addon_url(action='radio_favourite_info', id=station['id'], nonce=new_nonce())})"),
-            ("Station settings...",
-             f"RunPlugin({addon_url(action='radio_favourite_settings', id=station['id'], nonce=new_nonce())})"),
-            ("Rename", f"RunPlugin({addon_url(action='radio_rename_favourite', id=station['id'], nonce=new_nonce())})"),
-            ("Remove from favourites",
-             f"RunPlugin({addon_url(action='radio_remove_favourite', id=station['id'], nonce=new_nonce())})"),
-        ])
-        item.setProperty("MusicIP.InfoAction", addon_url(action="radio_favourite_info", id=station["id"]))
-        url = addon_url(action="radio_play_favourite", id=station["id"], nonce=new_nonce())
+        info = {"action": "radio_info"} if now_playing else {"action": "radio_favourite_info", "id": station["id"]}
+        item.addContextMenuItems(station_context_menu(
+            playing=now_playing, favourite=station, recent=recent_favourite_entry(str(station["id"])), info=info,
+            remove=("Remove from favourite stations",
+                    run_plugin_url(action="radio_remove_favourite", id=station["id"], nonce=new_nonce()))))
+        item.setProperty("MusicIP.InfoAction", addon_url(**info))
+        url = addon_url(**info) if now_playing else addon_url(action="radio_play_favourite", id=station["id"],
+                                                               nonce=new_nonce())
         add_directory_item(HANDLE, url, item, isFolder=False)
     end_directory(HANDLE, cacheToDisc=False)
 
@@ -10060,8 +10256,16 @@ def radio_info_tabs(state: dict, charts: bool = True) -> list[dict]:
 
 def radio_facts(state: dict) -> str:
     started = next((event for event in state.get("events") or [] if event.get("kind") == "started"), {})
+    picked = started.get('seed') or path_to_label(str(state.get('seed') or ''))
+    if station_left_off(state):
+        return f"Picked song: {picked} | {format_recent_when(state.get('stopped_ts')) or 'stopped'}"
     playing = format_play_time(int(time.time()) - int(state.get("playing_started_ts") or time.time()))
-    return f"Picked song: {started.get('seed') or path_to_label(str(state.get('seed') or ''))} | playing for {playing}"
+    return f"Picked song: {picked} | playing for {playing}"
+
+
+def station_left_off(state: dict) -> bool:
+    """A station as it left off (a recent station's state), not one that plays."""
+    return state.get("phase") == "off" and bool(state.get("stopped_ts"))
 
 
 def format_play_time(seconds: int) -> str:
@@ -10085,11 +10289,17 @@ def build_radio_overview(state: dict, events: list[dict]) -> str:
     lines = ([f"Station: {station_name(state)}"] if station_name(state) else []) + [
         f"Picked song: {started.get('seed') or path_to_label(str(state.get('seed') or ''))}",
     ] + ([f"Opened with: {', '.join(started['openers'])} (chosen and checked in advance by the favourite's "
-          f"previous start)"] if started.get("openers") else []) + [
+          f"previous start)"] if started.get("openers") else []) + ([
+        f"Last played: {format_sidecar_ts(state.get('playing_started_ts'))} to "
+        f"{format_sidecar_ts(state.get('stopped_ts'))} ({radio_end_text(str(state.get('stop_reason') or ''))})",
+        f"Left off at: {state.get('current_label') or ''} ({format_song_time(state.get('current_seconds'))})",
+        f"Songs played: {int(state.get('played') or 0)} | still queued: {max(0, len(queue) - position - 1)}",
+    ] if station_left_off(state) else [
         f"Playing since: {format_sidecar_ts(state.get('playing_started_ts'))} "
         f"({format_play_time(int(time.time()) - int(state.get('playing_started_ts') or time.time()))})",
         f"Now playing: {state.get('current_label') or ''}",
         f"Songs played: {int(state.get('played') or 0)} | coming up: {max(0, len(queue) - position - 1)}",
+    ]) + [
         "",
         (f"MusicIP: {current['parameters']}" if " style " in f" {current.get('parameters') or ''}" else
          f"Source: sound engine, {current.get('parameters') or 'parameters not recorded'}"),
@@ -10444,7 +10654,19 @@ def router(params: dict[str, str] | None = None) -> None:
         return
 
     if action == "mix_resume_recent":
-        resume_recent_mix(params.get("id", ""))
+        resume_recent_mix(params.get("id", ""), from_start=params.get("start") == "1")
+        return
+
+    if action == "mix_play":
+        play_mix_from_start(params.get("cache_path", "").strip())
+        return
+
+    if action == "mix_rename":
+        cache_path = params.get("cache_path", "").strip()
+        if cache_path and xbmcvfs.exists(cache_path):
+            rename_mix(cache_path)
+        else:
+            notify("This mix no longer exists.", xbmcgui.NOTIFICATION_WARNING)
         return
 
     if action == "mix_remove_recent":
@@ -10461,6 +10683,14 @@ def router(params: dict[str, str] | None = None) -> None:
 
     if action == "radio_restart_recent":
         restart_recent_station(params.get("id", ""))
+        return
+
+    if action == "radio_recent_info":
+        show_recent_station_info(params.get("id", ""))
+        return
+
+    if action == "radio_save_recent":
+        save_recent_station_as_favourite(params.get("id", ""))
         return
 
     if action == "radio_remove_recent":
@@ -10524,6 +10754,11 @@ def router(params: dict[str, str] | None = None) -> None:
         cache_path = params.get("cache_path", "").strip()
         if not cache_path:
             notify("No stored mix path was supplied.", xbmcgui.NOTIFICATION_ERROR)
+            return
+        name = mix_name(get_saved_mix_metadata(cache_path)) if xbmcvfs.exists(cache_path) else ""
+        if not xbmcgui.Dialog().yesno("Saved mixes", plain(
+                f"Remove \"{name or os.path.basename(cache_path)}\" from the saved mixes? Its files are deleted."
+                + (" The recent mixes keep it to resume." if recent_mix_entry(cache_path) else ""))):
             return
         try:
             delete_saved_mix_files(cache_path)
