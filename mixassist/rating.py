@@ -8,7 +8,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from mixassist import trace, usage
 from mixassist.cache import RatingCache
-from mixassist.claude import USAGE_LIMIT, ClaudeError
+from mixassist.claude import STOPS_ALL, ClaudeError
 from mixassist.dimensions import ALL_KEYS, ERA_KEY, SCALE_KEYS, build_system_prompt, output_schema
 
 ALBUMS_PER_REQUEST = 20
@@ -76,8 +76,8 @@ def rate_missing(units: Sequence[dict], cache: RatingCache, ask: Ask, model: str
                  parallel: int = 3, progress: Optional[Callable[[int, int], None]] = None) -> int:
     """Rate every unit the cache does not have yet; returns how many were stored.
 
-    Stops early when the subscription's usage limit is reached and raises that ClaudeError afterwards, so what
-    was rated is kept."""
+    Stops early when the subscription's usage limit is reached or the login is missing or expired (STOPS_ALL)
+    and raises that ClaudeError afterwards, so what was rated is kept."""
     cached = cache.get_many(unit["key"] for unit in units)
     keys = {unit["key"] for unit in units}
     usage.emit("cache", hits=len(cached), misses=len(keys) - len(cached))
@@ -87,7 +87,7 @@ def rate_missing(units: Sequence[dict], cache: RatingCache, ask: Ask, model: str
     if not work:
         return 0
     system_prompt, schema = build_system_prompt(), output_schema()
-    stored, done, limit_error = 0, 0, None
+    stored, done, stop_error = 0, 0, None
 
     def run(batch):
         kind, group = batch
@@ -97,13 +97,15 @@ def rate_missing(units: Sequence[dict], cache: RatingCache, ask: Ask, model: str
     with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
         futures = [pool.submit(run, batch) for batch in work]
         for future in as_completed(futures):
+            if future.cancelled():  # after a stop (STOPS_ALL): result() would raise CancelledError in its place
+                continue
             done += 1
             try:
                 (kind, group), payload = future.result()
             except ClaudeError as exc:
                 trace.say(f"Ratings: a request failed ({exc.kind}); its units stay unrated this time.")
-                if exc.kind == USAGE_LIMIT:
-                    limit_error = exc
+                if exc.kind in STOPS_ALL:
+                    stop_error = exc
                     for other in futures:
                         other.cancel()
                 continue
@@ -121,6 +123,6 @@ def rate_missing(units: Sequence[dict], cache: RatingCache, ask: Ask, model: str
             if progress:
                 progress(done, len(work))
     usage.emit("rated", count=stored)
-    if limit_error:
-        raise limit_error
+    if stop_error:
+        raise stop_error
     return stored

@@ -51,6 +51,14 @@ USAGE_LIMIT = "usage_limit"
 TIMEOUT = "timeout"
 FAILED = "failed"
 
+# Failures of the account, not of one request: every further request fails the same way until the listener acts,
+# so the work stops at the first one (rating.rate_missing) and the listener is told what to do.
+STOPS_ALL = (NOT_LOGGED_IN, USAGE_LIMIT)
+
+# What the CLI says when its login is missing or no longer valid (classify_failure).
+LOGIN_FAILURES = ("not logged in", "/login", "please log in", "authentication", "failed to authenticate",
+                  "auth login", "oauth token")
+
 REQUEST_NUMBERS = itertools.count(1)
 
 
@@ -143,11 +151,18 @@ def fingerprint(*parts: str) -> str:
 
 
 def classify_failure(text: str, status: Optional[int] = None) -> str:
+    """The login is tested before the usage limit: an expired login says "Failed to authenticate: this login
+    reached its time limit and cannot be renewed. Run `claude auth login` ..." (2026-12-03), whose "limit" and
+    "reached" were taken for a usage limit (F64)."""
     lowered = (text or "").lower()
-    if status == 429 or ("limit" in lowered and any(word in lowered for word in ("usage", "reached", "hit your"))):
-        return USAGE_LIMIT
-    if status == 401 or any(word in lowered for word in ("not logged in", "/login", "please log in", "authentication")):
+    if status == 401:
         return NOT_LOGGED_IN
+    if status == 429:
+        return USAGE_LIMIT
+    if any(word in lowered for word in LOGIN_FAILURES):
+        return NOT_LOGGED_IN
+    if "limit" in lowered and any(word in lowered for word in ("usage", "reached", "hit your")):
+        return USAGE_LIMIT
     return FAILED
 
 
