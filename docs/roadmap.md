@@ -370,6 +370,10 @@ in shorter answers, not in Claude's prompt cache. Not possible on the subscripti
 API key only, I24); the CLI has no option for a 1-hour cache lifetime (and only 11 % of rating requests found the
 cache cold).
 
+#### I52 · Paused checks stay visible, and a login that does not expire
+
+From F64, 2026-12-03. When Claude Code's login expired, the checks stopped and the only sign was a notification (since F64's fix 20 s, with what to do). The listener had not logged out: the CLI's subscription login has a limited lifetime. Two parts: (1) while the last AI request failed for the account (`STOPS_ALL`), say so where the listener looks anyway: the first screen, the Radio screen ("Checks paused: log in to Claude"), the settings' AI section; cleared by the next request that works. (2) For an always-on box, a long-lived token: the CLI's own error suggests `claude setup-token` and `CLAUDE_CODE_OAUTH_TOKEN`; Kodi passes its environment to the CLI (`cli_environment` removes only the API keys), so setting the variable for Kodi works already but is not documented, and a setting for the token could be offered. A token is a secret: never in the log.
+
 #### I40 · Each request's turns and timings in the statistics
 
 Record from the CLI's answer `num_turns`, `duration_ms` and `duration_api_ms` with each `ai_call` event, and a
