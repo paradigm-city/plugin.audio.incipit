@@ -40,6 +40,7 @@ from soundprint import client as soundprint
 from soundprint import years as soundprint_years
 
 import logs
+import recent as recent_store
 from logs import ADDON_ID, log_ai, log_checks, log_discovery, log_general, log_mixing, log_radio
 
 
@@ -5149,10 +5150,12 @@ def show_radio_mode_menu() -> None:
         if not state.get("favourite_id"):
             add_radio_action_item("Save as favourite station", "radio_save_favourite")
         add_radio_favourites_folder()
+        add_recent_stations_folder()
         add_radio_action_item("Stop radio", "radio_stop")
     else:
         add_radio_action_item("Scan stations", "radio_on")
         add_radio_favourites_folder()
+        add_recent_stations_folder()
 
     end_directory(HANDLE, cacheToDisc=False)
 
@@ -5160,6 +5163,7 @@ def show_radio_mode_menu() -> None:
 def begin_radio_tuning() -> bool:
     """Tune through random snippets, as in Discovery mode. False if no snippets could be played."""
     now = int(time.time())
+    remember_playing_station("scan_again")  # the scan replaces the playing station's state
     started_ts = int(get_radio_state().get("started_ts") or 0) if radio_phase() != "off" else 0
     save_radio_state({"phase": "seeking", "started_ts": started_ts or now, "tuning_started_ts": now, "stop_reason": ""})
     discovery = begin_discovery_playback(owner="radio")
@@ -5306,21 +5310,8 @@ def open_radio_station(seed: str, favourite: dict | None, progress, vary_opener:
         log_radio(f"Radio mode: start failed for seed {seed!r}: {exc}", xbmc.LOGERROR)
         return False
 
-    discovery = get_discovery_state()
-    if discovery.get("enabled") or discovery.get("mix_dialog_active"):
-        # The station replaces Discovery's snippets (the radio's tuning or a separate Discovery session).
-        discovery.update({
-            "enabled": False,
-            "stopped_ts": int(time.time()),
-            "stop_reason": "radio_started",
-            "resume_allowed": False,
-            "startup_in_progress": False,
-            "mix_dialog_active": False,
-            "mix_dialog_seed": "",
-            "mix_dialog_started_ts": 0,
-            "mix_dialog_excerpt_seconds": 0,
-        })
-        save_discovery_state(discovery)
+    end_discovery_for_station()
+    remember_playing_station("replaced")  # the new station replaces the playing one's state
 
     # Look songs up in the library: a station's songs are mostly new to the metadata cache (labels need artists).
     progress(75, "Looking up the songs")
@@ -5349,7 +5340,8 @@ def open_radio_station(seed: str, favourite: dict | None, progress, vary_opener:
         "perspective": perspective_label(station_setting_index(favourite_settings(favourite), "perspective")),
         "batch": batch,
     }
-    save_radio_state({
+    state = {
+        "recent_id": new_recent_id(),  # its own among the recent stations, kept when it is resumed
         "events": [started_event],
         "batch": batch,  # songs per refill for this station (station_batch_size)
         # What its songs are chosen with; the service follows changes at once (follow_station_settings).
@@ -5375,7 +5367,8 @@ def open_radio_station(seed: str, favourite: dict | None, progress, vary_opener:
         "opener": {"file": tracks[0], "label": queue[0]["label"]},  # what it opened with (recent_openers)
         "stop_reason": "",
         "ui_refresh_requested": True,
-    })
+    }
+    save_radio_state(state)
 
     progress(90, "Starting playback")
     try:
@@ -5400,8 +5393,27 @@ def open_radio_station(seed: str, favourite: dict | None, progress, vary_opener:
                      "songs are checked)" if first else "")
                   + f"; the songs its last {RECENT_OPENERS} starts opened with, which the next choice leaves out (the "
                     f"latest last): {[opener_label(entry) for entry in recent]!r}")
+    remember_station(state, "started")
     notify(plain(f"Playing {favourite_title(favourite)}.") if favourite else "Station picked.")
     return True
+
+
+def end_discovery_for_station() -> None:
+    """A station (new or resumed) replaces Discovery's snippets (the radio's tuning or a separate Discovery session)."""
+    discovery = get_discovery_state()
+    if discovery.get("enabled") or discovery.get("mix_dialog_active"):
+        discovery.update({
+            "enabled": False,
+            "stopped_ts": int(time.time()),
+            "stop_reason": "radio_started",
+            "resume_allowed": False,
+            "startup_in_progress": False,
+            "mix_dialog_active": False,
+            "mix_dialog_seed": "",
+            "mix_dialog_started_ts": 0,
+            "mix_dialog_excerpt_seconds": 0,
+        })
+        save_discovery_state(discovery)
 
 
 def end_playing_station(reason: str) -> None:
@@ -5410,6 +5422,7 @@ def end_playing_station(reason: str) -> None:
     if radio_phase() != "playing":
         return
     state = get_radio_state()
+    remember_station(state, reason, final=True)  # before it forgets what its checks turned down: a resume keeps it
     state.pop("rejected", None)
     state.pop("rejected_with", None)
     now = int(time.time())
@@ -5422,6 +5435,7 @@ def end_playing_station(reason: str) -> None:
 
 def stop_radio() -> None:
     phase = radio_phase()
+    remember_playing_station("manual_stop")
     if phase == "seeking":
         end_discovery_playback(reason="radio_stopped")
     elif phase == "playing":
@@ -7452,8 +7466,11 @@ def play_tracks_as_music_playlist(
     track_metadata_list: list[dict] | None = None,
     numbered: bool = True,
     station: bool = False,
+    start: int = 0,
+    offset: int = 0,
 ) -> list[xbmcgui.ListItem]:
-    """Play the tracks as the music playlist. Anything but a station's own start (station) ends a playing station."""
+    """Play the tracks as the music playlist. Anything but a station's own start (station) ends a playing station.
+    start: the playlist position to begin with; offset: the seconds into that song (a resumed station)."""
     playable_tracks = [track for track in tracks if str(track or "").strip()]
     if not playable_tracks:
         raise MusicIPError("The generated mix contains no playable tracks.")
@@ -7475,10 +7492,16 @@ def play_tracks_as_music_playlist(
     for index, track in enumerate(playable_tracks):
         metadata = track_metadata_list[index] if index < len(track_metadata_list) else get_track_metadata(track)
         list_item = build_mix_playlist_item(track, metadata, index + 1 if numbered else 0)
+        if index == start and offset > 0:
+            list_item.setProperty("StartOffset", str(int(offset)))
         playlist.add(track, list_item)
         items.append(list_item)
 
-    xbmc.Player().play(playlist)
+    start = max(0, min(len(playable_tracks) - 1, int(start or 0)))
+    if start:
+        xbmc.Player().play(playlist, startpos=start)
+    else:
+        xbmc.Player().play(playlist)
     return items
 
 def play_new_mix_if_idle(tracks: list[str]) -> bool:
@@ -8634,6 +8657,380 @@ def station_name(state: dict) -> str:
     return favourite_title(dict(favourite, name=name)) if favourite else name
 
 
+# --- Recent stations: the stations played lately, to pick up where the listener left off (roadmap I53) ----------
+# Favourites and unsaved stations alike, the most recent first; how many: Settings > Radio > Stations > "Recent
+# stations to keep" (0: none). Each station has an id of its own (recent_id), which it keeps when it is resumed. Its
+# state is kept (a snapshot in the store, recent.py) when it starts, with every song it plays and when it ends,
+# however it ends (Stop, Scan again, another station or mix, other media, Kodi's restart), with the point the playing
+# song had reached (current_seconds, noted by the service's tick). Resuming it plays its playlist again from that
+# song at that point, with what it had queued, the songs it has had (none repeats), what its checks turned down,
+# its name, history and collages; its settings are followed as they are now (a favourite's own, as saved now). A
+# favourite is listed once, with its latest session (played from the favourites, it starts fresh as before); an
+# unsaved station saved as a favourite becomes that favourite in the list. Mixes are to follow on the same store (I54).
+
+RECENT_RESUME_MIN_SECONDS = 10  # a song resumes at the point it had reached from this far in; before, from its start
+RECENT_RESUME_END_SECONDS = 15  # this close to its end: the station resumes with the next song
+RECENT_RESUME_SEEK_SECONDS = 20  # Kodi started the song from its beginning: the service seeks to the point until then
+# What a snapshot leaves out: what belongs to the playback that ended, not to the station.
+RECENT_TRANSIENT_FIELDS = ("ui_refresh_requested", "ui_refresh_ts", "not_playing_since", "next_refill_ts",
+                           "resume_seconds", "resume_song", "scan_song", "tuning_started_ts")
+# Why a station ended (stop_reason, or what replaced it), as the recent stations and the history say it.
+RADIO_END_TEXTS = {
+    "manual_stop": "Stop radio", "player_stop": "the player stopped", "scan_again": "Scan again",
+    "replaced": "another station started", "external_playback": "other playback", "songs_added": "songs added to "
+    "its playlist", "mix_started": "a mix started", "other_media": "other media", "startup_reset": "Kodi restarted",
+    "playback_failed": "its playback failed",
+}
+
+
+def recent_stations_folder() -> str:
+    return os.path.join(get_profile_dir(), "recent_stations")
+
+
+def recent_stations_size() -> int:
+    """Settings > Radio > Stations > "Recent stations to keep" (0 to recent_store.MAX_SIZE)."""
+    return recent_store.clamp_size(get_setting_int("radio_recent_size", 10))
+
+
+def new_recent_id() -> str:
+    return f"s{int(time.time() * 1000)}{random.randrange(16 ** 4):04x}"
+
+
+def format_song_time(seconds: object) -> str:
+    """"2:31"."""
+    seconds = max(0, int(seconds or 0))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def format_recent_when(ts: object) -> str:
+    """"today 14:05", "yesterday 21:40", else "2026-12-03 18:12"."""
+    try:
+        moment = datetime.datetime.fromtimestamp(int(ts or 0))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    if int(ts or 0) <= 0:
+        return ""
+    days = (datetime.date.fromtimestamp(time.time()) - moment.date()).days
+    return {0: "today ", 1: "yesterday "}.get(days, moment.strftime("%Y-%m-%d ")) + moment.strftime("%H:%M")
+
+
+def radio_end_text(reason: object) -> str:
+    return RADIO_END_TEXTS.get(str(reason or ""), str(reason or "unknown"))
+
+
+def recent_station_title(entry: dict) -> str:
+    """A recent station's name: its favourite's title as it is now (with its number), else the station's name (the
+    AI's, when stations are named), else its picked song."""
+    favourite = find_radio_favourite(favourite_id=str(entry["favourite_id"])) if entry.get("favourite_id") else None
+    if favourite:
+        return favourite_title(favourite)
+    name = str(entry.get("name") or "").strip() if radio_naming_enabled() else ""
+    return name or str(entry.get("seed_label") or path_to_label(str(entry.get("seed") or "")))
+
+
+def remember_station(state: dict, why: str, final: bool = False) -> bool:
+    """Keep the playing (or just ending) station first among the recent stations, with a snapshot of its state. why:
+    what happened (it started, a new song, it was saved, the reason it ended), for the log and the entry; final (it
+    ends or is replaced): its collages are copied too, as the next station's replace them. A station without an id
+    (started before there were recent stations) gets one; the caller saves the state. False when no station is kept
+    (none are, by the setting) or this one has nothing to resume; it never stops the radio."""
+    queue = song_entries(state.get("queue"))
+    size = recent_stations_size()
+    if not queue or not state.get("seed") or size <= 0:
+        return False
+    if not recent_store.valid_id(state.get("recent_id")):
+        state["recent_id"] = new_recent_id()
+    entry_id = str(state["recent_id"])
+    folder = recent_stations_folder()
+    try:
+        earlier = recent_store.find(folder, entry_id) or {}
+        favourite_id = str(state.get("favourite_id") or "")
+        picked = next((str(event.get("seed") or "") for event in state.get("events") or []
+                       if isinstance(event, dict) and event.get("kind") == "started"), "")
+        position = max(0, min(len(queue) - 1, int(state.get("current_position") or 0)))
+        entry = {
+            "id": entry_id,
+            "favourite_id": favourite_id,
+            "name": str(state.get("name") or ""),
+            "seed": str(state["seed"]),
+            "seed_label": picked or str(earlier.get("seed_label") or path_to_label(str(state["seed"]))),
+            "current_song": str(state.get("current_song") or queue[position]["file"]),
+            "current_label": str(state.get("current_label") or queue[position].get("label") or ""),
+            "current_seconds": max(0, int(state.get("current_seconds") or 0)),
+            "position": position,
+            "queued": len(queue),
+            "played": int(state.get("played") or 0),
+            "first_ts": int(earlier.get("first_ts") or state.get("playing_started_ts") or time.time()),
+            "last_ts": int(time.time()),
+            "ended": why if final else "",
+            "cover": str(earlier.get("cover") or ""),
+            "fanart": str(earlier.get("fanart") or ""),
+        }
+        pictures = {}
+        if final:
+            pictures = recent_store.keep_pictures(folder, entry_id, str(state.get("station_cover") or ""),
+                                                  str(state.get("station_fanart") or ""))
+            for path in (entry["cover"], entry["fanart"]):
+                if path and path not in pictures.values() and pictures:
+                    forget_cached_image(path)
+            entry.update(pictures)
+        snapshot = {key: value for key, value in state.items() if key not in RECENT_TRANSIENT_FIELDS}
+        left = recent_store.remember(folder, entry, snapshot, size,
+                                     replaces=lambda other: bool(favourite_id) and other.get("favourite_id") == favourite_id)
+    except (OSError, ValueError) as exc:
+        log_radio(f"Recent stations: could not keep the station {entry_id!r} ({why}): {exc}", xbmc.LOGWARNING)
+        return False
+    log_radio(f"Recent stations: {'updated' if earlier else 'added'} {recent_station_title(entry)!r} ({entry_id}"
+              + (f", favourite {favourite_id}" if favourite_id else ", not saved") + f"; {why}"
+              + (", it ends" if final else "") + f"): at {entry['current_label']!r} ({format_song_time(entry['current_seconds'])} "
+              f"in), position {position} of {len(queue)} in its playlist; {entry['played']} played, "
+              f"{len(state.get('seen') or [])} seen, {len(state.get('rejected') or [])} turned down, "
+              f"{len(state.get('events') or [])} history event(s)"
+              + (f"; its pictures kept: {sorted(kind for kind, path in pictures.items() if path)}" if pictures else
+                 "; no pictures to keep yet" if final else "")
+              + f"; {len(recent_store.entries(folder))} of {size} kept.")
+    for other in left:
+        reason = ("an earlier session of the same favourite" if favourite_id and other.get("favourite_id") == favourite_id
+                  else f"more than {size} kept")
+        log_radio(f"Recent stations: {recent_station_title(other)!r} ({other['id']}) left the list: {reason}.")
+        forget_recent_pictures(other)
+    return True
+
+
+def remember_playing_station(why: str) -> None:
+    """The playing station's state is about to be replaced or end: keep it among the recent stations first."""
+    if radio_phase() != "playing":
+        return
+    state = get_radio_state()
+    had_id = bool(state.get("recent_id"))
+    if remember_station(state, why, final=True) and not had_id:
+        save_radio_state(state)
+
+
+def forget_recent_pictures(entry: dict) -> None:
+    for path in (entry.get("cover"), entry.get("fanart")):
+        if path:
+            forget_cached_image(str(path))
+
+
+def load_recent_stations() -> list[dict]:
+    """The recent stations, the most recent first; beyond the setting's number (it was lowered) they leave."""
+    folder = recent_stations_folder()
+    size = recent_stations_size()
+    try:
+        left = recent_store.trim(folder, size)
+    except OSError as exc:
+        log_radio(f"Recent stations: could not shorten the list to {size}: {exc}", xbmc.LOGWARNING)
+        left = []
+    for other in left:
+        log_radio(f"Recent stations: {recent_station_title(other)!r} ({other['id']}) left the list: the setting keeps "
+                  f"{size} now.")
+        forget_recent_pictures(other)
+    return recent_store.entries(folder)
+
+
+def add_recent_stations_folder() -> None:
+    count = len(load_recent_stations())
+    if not count:
+        return
+    label = f"Recent stations ({count})"
+    item = xbmcgui.ListItem(label=label, offscreen=True)
+    apply_music_metadata(item, label)
+    set_item_icon(item, SKIN_FOLDER_ICON)
+    if RADIO_SCREEN_ART.get("fanart"):  # on the Radio screen: its background, like its other entries
+        item.setArt({"fanart": RADIO_SCREEN_ART["fanart"]})
+    set_station_info_action(item)
+    add_directory_item(HANDLE, addon_url(action="radio_recent"), item, isFolder=True)
+
+
+def playing_recent_id() -> str:
+    return str(get_radio_state().get("recent_id") or "") if radio_phase() == "playing" else ""
+
+
+def recent_station_artwork(entry: dict) -> dict:
+    """A favourite's artwork as it is now, else the pictures kept with the entry."""
+    favourite = find_radio_favourite(favourite_id=str(entry["favourite_id"])) if entry.get("favourite_id") else None
+    if favourite:
+        paths = {"thumb": favourite_artwork(favourite, "cover"), "fanart": favourite_artwork(favourite, "fanart")}
+    else:
+        paths = {"thumb": str(entry.get("cover") or ""), "fanart": str(entry.get("fanart") or "")}
+    return {key: path for key, path in paths.items() if path and os.path.isfile(path)}
+
+
+def show_recent_stations() -> None:
+    """The recent stations, the most recent first: a click resumes one where it left off; the playing one opens its
+    information."""
+    xbmcplugin.setPluginCategory(HANDLE, "Recent stations")
+    xbmcplugin.setContent(HANDLE, "files")
+    keep_second_lines()
+    playing = playing_recent_id()
+    for entry in load_recent_stations():
+        label = plain(recent_station_title(entry))
+        item = xbmcgui.ListItem(label=label, offscreen=True)
+        apply_music_metadata(item, label)
+        now_playing = entry["id"] == playing
+        set_item_icon(item, media_icon(PLAYING_ICON if now_playing else "radio"))
+        artwork = recent_station_artwork(entry)
+        if artwork:
+            item.setArt(artwork)
+        song = str(entry.get("current_label") or "")
+        if now_playing:
+            second = f"Playing now: {song}"
+        else:
+            second = f"Left off at {song} ({format_song_time(entry.get('current_seconds'))})"
+            when = format_recent_when(entry.get("last_ts"))
+            second += f" | {when}" if when else ""
+        set_second_line(item, plain(second))
+        item.setProperty("IsPlayable", "false")
+        context = []
+        if now_playing:
+            item.setProperty("MusicIP.InfoAction", addon_url(action="radio_info"))
+            url = addon_url(action="radio_info")
+            context.append(("Station information", run_plugin_url(action="radio_info", nonce=new_nonce())))
+        else:
+            url = addon_url(action="radio_resume_recent", id=entry["id"], nonce=new_nonce())
+            context.append(("Resume where it left off", f"RunPlugin({url})"))
+        context.append(("Start afresh from its picked song",
+                        run_plugin_url(action="radio_restart_recent", id=entry["id"], nonce=new_nonce())))
+        if not now_playing:
+            context.append(("Remove from recent stations",
+                            run_plugin_url(action="radio_remove_recent", id=entry["id"], nonce=new_nonce())))
+        item.addContextMenuItems(context)
+        add_directory_item(HANDLE, url, item, isFolder=False)
+    end_directory(HANDLE, cacheToDisc=False)
+
+
+def resume_recent_station(entry_id: str) -> None:
+    """Pick up a recent station where it left off (reopen_radio_station)."""
+    folder = recent_stations_folder()
+    entry = recent_store.find(folder, entry_id)
+    snapshot = recent_store.snapshot(folder, entry_id) if entry else {}
+    if not entry or not song_entries(snapshot.get("queue")) or not snapshot.get("seed"):
+        log_radio(f"Recent stations: {entry_id!r} can't be resumed: "
+                  + ("not in the list" if not entry else "its snapshot is missing or empty") + ".", xbmc.LOGWARNING)
+        notify("This station can no longer be resumed.", xbmcgui.NOTIFICATION_WARNING)
+        return
+    title = recent_station_title(entry)
+    if playing_recent_id() == entry_id:
+        notify(plain(f"Already playing: {title}"))
+        replace_with_radio_mode_menu()
+        return
+    with BackgroundProgress(plain(f"Resuming {title}...")) as progress:
+        resumed = reopen_radio_station(entry, snapshot, progress)
+    if resumed:
+        replace_with_radio_mode_menu()
+
+
+def resume_point(queue: list[dict], position: int, seconds: int, metadata_list: list[dict]) -> tuple[int, int, str]:
+    """Where a resumed station begins: (playlist position, seconds into that song, why, for the log)."""
+    if seconds < RECENT_RESUME_MIN_SECONDS:
+        return position, 0, f"from the start of the song it was playing ({seconds} s in)"
+    duration = parse_duration_seconds((metadata_list[position] if position < len(metadata_list) else {}).get("duration"))
+    if duration and seconds > duration - RECENT_RESUME_END_SECONDS:
+        if position + 1 < len(queue):
+            return position + 1, 0, (f"with the next song: the one it was playing was {duration - seconds} s from its "
+                                     f"end")
+        return position, 0, f"from the start of its last queued song ({duration - seconds} s from its end)"
+    return position, seconds, f"at {format_song_time(seconds)} into the song it was playing"
+
+
+def reopen_radio_station(entry: dict, snapshot: dict, progress) -> bool:
+    """Play a recent station again from where it left off: its playlist (the songs it had queued and the last ones
+    it played), from the song it was playing at the point it had reached, with the rest of its state. The playing
+    station, if any, is kept among the recent stations first. False on failure."""
+    entry_id = str(entry["id"])
+    queue = song_entries(snapshot.get("queue"))
+    files = [str(song["file"]) for song in queue]
+    position = max(0, min(len(queue) - 1, int(snapshot.get("current_position") or 0)))
+    playing_song = str(snapshot.get("current_song") or "")
+    if playing_song and files[position] != playing_song and playing_song in files:
+        position = files.index(playing_song)
+    progress(30, "Looking up the songs")
+    metadata_list = collect_mix_track_metadata(files, allow_live_lookup=True, include_player_metadata=False)
+    position, seconds, how = resume_point(queue, position, int(snapshot.get("current_seconds") or 0), metadata_list)
+
+    favourite_id = str(snapshot.get("favourite_id") or "")
+    favourite = find_radio_favourite(favourite_id=favourite_id) if favourite_id else None
+    end_discovery_for_station()
+    remember_playing_station("replaced")
+    now = int(time.time())
+    started_ts = int(get_radio_state().get("started_ts") or 0) if radio_phase() != "off" else 0
+    state = {key: value for key, value in snapshot.items() if key not in RECENT_TRANSIENT_FIELDS}
+    state.pop("stopped_ts", None)
+    left_ts = int(snapshot.get("stopped_ts") or entry.get("last_ts") or 0)
+    left_why = str(entry.get("ended") or snapshot.get("stop_reason") or "")
+    state.update({
+        "recent_id": entry_id,
+        "phase": "playing",
+        "started_ts": started_ts or now,
+        "playing_started_ts": now,  # a new playback: a check still running for its earlier one is dropped
+        "stop_reason": "",
+        "queue": queue,
+        "current_position": position,
+        "current_song": files[position],
+        "current_label": str(queue[position].get("label") or path_to_label(files[position])),
+        "current_seconds": seconds,
+        "resume_seconds": seconds,  # the service seeks there if Kodi starts the song from its beginning
+        "resume_song": files[position] if seconds else "",
+        "ui_refresh_requested": True,
+    })
+    if favourite:  # as the favourite is now: renamed, or its own settings changed meanwhile
+        state.update(favourite_id=favourite_id, name=favourite.get("name", ""), settings=favourite_settings(favourite))
+    elif favourite_id:
+        state["favourite_id"] = ""
+    events = [event for event in state.get("events") or [] if isinstance(event, dict)]
+    events.append({"kind": "resumed", "ts": now, "song": state["current_label"], "seconds": seconds,
+                   "left_ts": left_ts, "left_why": left_why})
+    state["events"] = events[-200:]
+    save_radio_state(state)
+
+    progress(90, "Starting playback")
+    try:
+        play_tracks_as_music_playlist(files, metadata_list, numbered=False, station=True, start=position, offset=seconds)
+        enqueue_metadata_refresh_for_tracks(files, metadata_list=metadata_list, reason_context="radio")
+    except Exception as exc:
+        state.update({"phase": "off", "stopped_ts": int(time.time()), "stop_reason": "playback_failed"})
+        save_radio_state(state)
+        notify(f"Radio could not resume: {exc}", xbmcgui.NOTIFICATION_ERROR)
+        log_radio(f"Recent stations: resuming {entry_id!r} failed: {exc}", xbmc.LOGERROR)
+        return False
+
+    title = recent_station_title(dict(entry, favourite_id=state.get("favourite_id", "")))
+    log_radio(f"Recent stations: resumed {title!r} ({entry_id}) {how}: {state['current_label']!r}, position "
+              f"{position} of {len(queue)} queued ({len(queue) - position - 1} to come), {state.get('played', 0)} "
+              f"played so far, {len(state.get('seen') or [])} seen, {len(state.get('rejected') or [])} turned down; it "
+              f"had stopped {format_sidecar_ts(left_ts)} ({radio_end_text(left_why)})"
+              + (f"; favourite {favourite_id}, with its settings as saved now" if favourite else
+                 f"; its favourite {favourite_id} was removed meanwhile, so it plays as an unsaved station" if favourite_id
+                 else "; not saved as a favourite") + ".", xbmc.LOGINFO)
+    remember_station(state, "resumed")
+    notify(plain(f"Resuming {title}."))
+    return True
+
+
+def restart_recent_station(entry_id: str) -> None:
+    """Start a recent station afresh from its picked song: a favourite as from the favourites, else a new station."""
+    entry = recent_store.find(recent_stations_folder(), entry_id)
+    if not entry:
+        notify("This station is no longer in the list.", xbmcgui.NOTIFICATION_WARNING)
+        return
+    favourite = find_radio_favourite(favourite_id=str(entry["favourite_id"])) if entry.get("favourite_id") else None
+    log_radio(f"Recent stations: {recent_station_title(entry)!r} ({entry_id}) starts afresh from its picked song "
+              f"{entry.get('seed_label')!r}" + (f" as favourite {favourite['id']}." if favourite else "."))
+    if favourite:
+        play_radio_favourite(str(favourite["id"]))
+    elif start_radio_station(str(entry.get("seed") or "")):
+        replace_with_radio_mode_menu()
+
+
+def remove_recent_station(entry_id: str) -> None:
+    removed = recent_store.remove(recent_stations_folder(), entry_id)
+    if removed:
+        forget_recent_pictures(removed)
+        log_radio(f"Recent stations: {recent_station_title(removed)!r} ({entry_id}) removed by the listener.")
+    xbmc.executebuiltin("Container.Refresh")
+
+
 # --- Favourite stations: a station's picked song and name, kept to play again; it always starts fresh -----------
 # Each has a number: it stays with the station, comes before its name and is drawn into its artwork. Numbers only
 # go up and are never given twice, not even a removed station's (radio_favourites.json keeps the highest given).
@@ -8866,6 +9263,7 @@ def save_station_as_favourite() -> None:
     save_favourite_artwork(favourite["id"], str(state.get("station_cover") or ""), str(state.get("station_fanart") or ""))
     state.update(favourite_id=favourite["id"], name=favourite["name"], settings=favourite_settings(favourite),
                  ui_refresh_requested=True)
+    remember_station(state, "saved as a favourite")  # its recent entry becomes the favourite
     save_radio_state(state)
     notify(plain(f"Saved as favourite station: {favourite_title(favourite)}"))
     replace_with_radio_mode_menu()
@@ -9500,6 +9898,11 @@ def format_radio_event(event: dict) -> list[str]:
         elif event.get("openers_why"):
             lines.append(f"Opened with the picked song: {event['openers_why']}")
         return lines
+    if kind == "resumed":
+        seconds = int(event.get("seconds") or 0)
+        return [f"Resumed from the recent stations: {event.get('song', '?')}"
+                + (f" at {format_song_time(seconds)}" if seconds else ""),
+                f"It had stopped {format_sidecar_ts(event.get('left_ts'))} ({radio_end_text(event.get('left_why'))})"]
     if kind == "start_check":
         removed, added = event.get("removed") or [], event.get("added") or []
         if not removed and not added:
@@ -9672,6 +10075,22 @@ def router(params: dict[str, str] | None = None) -> None:
 
     if action == "radio_remove_favourite":
         remove_radio_favourite(params.get("id", ""))
+        return
+
+    if action == "radio_recent":
+        show_recent_stations()
+        return
+
+    if action == "radio_resume_recent":
+        resume_recent_station(params.get("id", ""))
+        return
+
+    if action == "radio_restart_recent":
+        restart_recent_station(params.get("id", ""))
+        return
+
+    if action == "radio_remove_recent":
+        remove_recent_station(params.get("id", ""))
         return
 
     if action == "radio_info":

@@ -1217,7 +1217,52 @@ def radio_is_active() -> bool:
     return str(load_radio_state().get("phase") or "off") in ("seeking", "playing")
 
 
+def remember_station(state: dict, why: str, final: bool = False) -> None:
+    """Keep the station among the recent stations (main.remember_station), so it can be resumed where it left off."""
+    try:
+        load_plugin_module().remember_station(state, why, final=final)
+    except Exception as exc:
+        log_radio(f"Recent stations: could not keep the station ({why}): {exc}", xbmc.LOGWARNING)
+
+
+def seek_to_resume_point(state: dict, current_file: str) -> None:
+    """A station resumed from the recent stations begins its song at the point it had reached (the playlist item's
+    StartOffset). When Kodi started the song from its beginning instead, the service seeks there, once, while that
+    song plays within the first seconds of the playback; then the point is forgotten."""
+    seconds = int(state.get("resume_seconds") or 0)
+    song = str(state.get("resume_song") or "")
+    if seconds <= 0 or not song:
+        return
+    if not current_file:
+        return  # Kodi hasn't said yet what it plays
+    plugin = load_plugin_module()
+    waited = int(time.time()) - int(state.get("playing_started_ts") or 0)
+    state.update(resume_seconds=0, resume_song="")
+    key = normalize_discovery_playback_path
+    if key(current_file) != key(song):
+        log_radio(f"Recent stations: the resumed station plays {current_file!r}, not the song it was resumed at "
+                  f"({song!r}); no seek.")
+        return
+    if waited > plugin.RECENT_RESUME_SEEK_SECONDS:
+        log_radio(f"Recent stations: the resumed song started {waited} s ago; too late to seek to "
+                  f"{plugin.format_song_time(seconds)}.")
+        return
+    try:
+        player = xbmc.Player()
+        at = float(player.getTime() or 0)
+        if at < seconds - 5:
+            player.seekTime(float(seconds))
+            log_radio(f"Recent stations: Kodi started the resumed song at {plugin.format_song_time(at)}; sought to "
+                      f"{plugin.format_song_time(seconds)}, where it had got to.")
+        else:
+            log_radio(f"Recent stations: the resumed song began at {plugin.format_song_time(at)}, where it had got to.")
+    except Exception as exc:
+        log_radio(f"Recent stations: could not seek the resumed song to {seconds} s: {exc}", xbmc.LOGWARNING)
+
+
 def end_radio(state: dict, reason: str) -> dict:
+    if str(state.get("phase") or "") == "playing":
+        remember_station(state, reason, final=True)  # with what its checks turned down: a resume keeps it
     state.pop("rejected", None)  # only the playing station remembers what its checks turned down
     state.pop("rejected_with", None)
     state.update({
@@ -1351,6 +1396,10 @@ def run_radio_tick() -> None:
     if int(state.get("not_playing_since") or 0) > 0:
         log_radio(f"Radio mode: playing again after {now - int(state['not_playing_since'])} s.")
     state["not_playing_since"] = 0
+    try:  # where the playing song has got to: a station resumed from the recent stations begins there
+        state["current_seconds"] = int(xbmc.Player().getTime() or 0)
+    except Exception:
+        pass
 
     queue = [entry for entry in state.get("queue") or [] if isinstance(entry, dict) and entry.get("file")]
     state["queue"] = queue
@@ -1380,6 +1429,8 @@ def run_radio_tick() -> None:
             state["ui_refresh_requested"] = True  # the Radio screen shows the song and its artwork
             add_to_station_history(state, entry["file"])
             log_radio(f"Radio mode: now playing {state['current_label']!r} (position {position}).")
+            remember_station(state, "a new song")
+    seek_to_resume_point(state, current_file)
 
     position = prune_radio_backlog(state, position)
 
@@ -2296,6 +2347,8 @@ def refresh_screens_when_playback_changes() -> None:
 
 def reset_radio_mode_on_startup() -> None:
     state = load_radio_state()
+    if str(state.get("phase") or "off") == "playing":  # Kodi ended while it played: it can be resumed
+        remember_station(state, "startup_reset", final=True)
     if str(state.get("phase") or "off") != "off":
         state.update({"phase": "off", "stopped_ts": int(time.time()), "stop_reason": "startup_reset"})
         save_radio_state(state)

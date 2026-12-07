@@ -416,6 +416,14 @@ msgctxt "#30637"
 msgid "Broad"
 msgstr ""
 
+msgctxt "#30638"
+msgid "Recent stations to keep"
+msgstr ""
+
+msgctxt "#30639"
+msgid "How many stations Radio mode lists under \"Recent stations\", the most recent first: favourites and stations you didn't save alike, so you can pick up where you left off. Each resumes with the song it was playing, at the point it had reached, and plays on with the songs it had queued; none of the songs it has had repeats. A favourite is listed once, with its latest session. 0: none are kept."
+msgstr ""
+
 msgctxt "#30500"
 msgid "Discovery mode"
 msgstr ""
