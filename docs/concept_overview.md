@@ -35,8 +35,8 @@ The service redraws the visible first screen or Mix mode when a mix starts or st
 
 Mix mode and Radio mode are built alike: each scans random snippets and holds its keepers.
 
-- **Mix mode**: the current mix (when it doesn't play), Discovery mode's actions (Start discovery mode; while it plays: Create mix from current discovery song, Skip, Stop), then **Saved mixes (n)**. Until 2026-10-30 Discovery mode and Saved mixes were entries of the first screen; the old address of the Discovery screen (`action=discovery_mode`, e.g. in a Kodi favourite) opens Mix mode.
-- **Radio mode**: Scan stations (while scanning: Pick this station, Skip station, Stop radio; while playing: Scan again, Station information, ...), then **Favourite stations (n)**.
+- **Mix mode**: the current mix (when it doesn't play), Discovery mode's actions (Start discovery mode; while it plays: Create mix from current discovery song, Skip, Stop), then **Saved mixes (n)** and **Recent mixes (n)**. Until 2026-10-30 Discovery mode and Saved mixes were entries of the first screen; the old address of the Discovery screen (`action=discovery_mode`, e.g. in a Kodi favourite) opens Mix mode.
+- **Radio mode**: Scan stations (while scanning: Pick this station, Skip station, Stop radio; while playing: Scan again, Station information, ...), then **Favourite stations (n)** and **Recent stations (n)**.
 
 The Mix mode entry shows Discovery's snippet as its second line, the Radio mode entry the radio's scan, each with the snippet's artwork as background. A playing station is shown by the Current station entry, not twice.
 
@@ -49,6 +49,18 @@ The listener decides whether to keep it: **Save mix**, in the context menu of "C
 A new mix replaces the current mix. The replaced mix is deleted if it was not saved; a saved one stays under Saved mixes. Each new mix has a file of its own (`mix_<seed and size>_<time>.m3u`), so a new mix from the same song never replaces a saved one. `current_mix.json` in the profile folder names the current mix's file; the sidecar of a mix that is not saved yet has `"unsaved": true`. Mixes from older versions have no such key and are saved mixes.
 
 Opening a library song's mix from the context menu shows the current mix if it was made from that song (and size), else it makes a new current mix.
+
+## Recent mixes
+
+Since 2026-12-07 (the listener's wish, roadmap I54; the second step after the recent stations, I53, on the same store `recent.py`): the idea is always to be able to pick up where the listener left off. **Mix mode** -> **Recent mixes (n)** lists the mixes played lately, the most recent first: saved mixes and the current mix that wasn't saved alike. (Until 2026-10 "Recent mixes" was the name of what is now Saved mixes.) How many: Settings > Mixing > **Recent mixes to keep** (0 to 50, 10 by default; 0 keeps none).
+
+- **Following a mix.** A mix has no state of its own while it plays, so the service follows the playback: when the playing song changes (and only then) it asks which mix plays, as the first screen does (most of the playlist in the mix, and much of the mix in the playlist; the radio and Discovery don't count), and keeps that mix with the song and the point it has reached; every 30 s it notes the point again. When the mix stops (the player's Stop, after 3 s: songs have short gaps) or other playback replaces it (another mix, the radio, Discovery, a video, songs that aren't a mix), and when Kodi closes, it keeps it once more, as it ended. A mix played from its listing counts as much as one played after it was made.
+- **One entry per mix file**, so a mix saved after it played is the saved mix in the list, under its name. An unsaved mix is deleted when the next new mix replaces it (and when Kodi starts), so its entry keeps its songs and sidecar (a snapshot, written with each new song while its files exist) and copies of its collages.
+- **Resuming** (a click) plays the mix as it is now (a saved mix may have been tidied up or edited meanwhile) from the song it was playing (by file; when that song has left the mix, the one now in its place) at the point it had reached: from 10 s in, and within 15 s of its end the next song instead. When Kodi starts the song from its beginning anyway, the service seeks to the point once. A mix whose files are gone comes back from its snapshot as the current mix, not saved ("Save mix" keeps it); an unsaved current mix it replaces is deleted, as a new mix would delete it. The mix's history says "Restored from the recent mixes" and "Resumed from the recent mixes", with when and why it had stopped. The mix's listing is shown, as after a new mix.
+- **The list.** The playing mix says "Playing now: *song*" and opens its listing; the others "Left off at *song* (2:31) | today 14:05", with "| not saved" for an unsaved one. Context menu: **Resume where it left off**, **Open the mix** (while its files exist), **Remove from recent mixes**.
+- Everything is in the Mixing log ("Recent mixes: ...").
+
+The recent mixes are kept in `recent_mixes/` in the add-on profile (`index.json`, a snapshot `<id>.json` per mix, copies of its collages); a resumed mix's point waits in `recent_mix_resume.json` until the service has checked that Kodi began there.
 
 ## Important current baseline
 

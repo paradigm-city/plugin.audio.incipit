@@ -68,27 +68,6 @@ checks, then fill back with "More like this"; or remake from the seed, I3) or to
 change of its settings since 2026-11-20).
 Five decisions are still open; see the concept.
 
-#### I54 · Recent mixes, resumed where they left off
-
-From the listener, 2026-12-07, as the second step of I53: "the same infrastructure and logic also for mixes", so
-the listener can always pick up where they left off. On the store the recent stations use (`recent.py`: an index,
-a snapshot per entry, its own pictures, at most a set number), in its own folder (`recent_mixes`), with its own
-setting (Mixing > "Recent mixes to keep") and a "Recent mixes" folder in Mix mode. Saved mixes and the unsaved
-current mix alike; an unsaved mix that is saved later becomes the saved mix in the list.
-
-What differs from a station, to be settled when it is built:
-
-- **Knowing that a mix plays.** A station has its state, which the service's tick updates; a mix has none. The
-  first screen finds the playing mix by comparing the playlist with the current and saved mixes
-  (`match_playing_mix`). The service would need a light tick of its own for a playing mix: its file, the song and
-  the point it had reached, noted with each new song and when the mix stops or is replaced.
-- **An unsaved mix is deleted** when the next new mix replaces it (`create_current_mix`), so its entry must keep
-  its songs (and labels) in its snapshot, not only its file. Saving it keeps its file: the entry then refers to the
-  saved mix, which may have changed meanwhile (tidy-up, More/Less like this); it resumes at its song by file, else
-  by position.
-- **Edits of the playlist** (songs taken out, moved, queued from the library) don't end a mix as they end a
-  station; what counts as "this mix still playing" needs the same shares as `match_playing_mix`.
-
 ### Radio
 
 #### I5 · Carry on when the station's own playlist plays again
@@ -559,6 +538,32 @@ From concept_ai_mix_assist.md (*Build decisions*). Placing the labels of value s
 percentiles. Only needed for advanced sliders, which are not built.
 
 ## Done
+
+### I54 · Recent mixes, resumed where they left off
+
+From the listener, 2026-12-07, as the second step of I53: "the same infrastructure and logic also for mixes", so
+the listener can always pick up where they left off. Built the same day on `feature/recent-mixes` (branched from
+`feature/recent-stations`), on the store the recent stations use (`recent.py`), in its own folder
+(`recent_mixes/`), with its own setting (Settings > Mixing > "Recent mixes to keep", 0 to 50, 10 by default) and
+a "Recent mixes (n)" folder in Mix mode after Saved mixes. See concept_overview.md, *Recent mixes*.
+
+How it differs from a station:
+
+- **Knowing that a mix plays.** A station has a state the service's tick updates; a mix has none. The service
+  follows the playback (`run_recent_mix_tick`, in memory): only when the playing song changes does it ask which mix
+  plays (`match_playing_mix`, as the first screen), so the tick stays light; it keeps the mix with each new song,
+  notes the point every 30 s (`note_mix_point`, the index only), and keeps it as it ended when it stops (after
+  3 s), when other playback replaces it, and when Kodi closes. A mix played from its listing (Kodi queues the
+  listing's `plugin://…play_track` entries) is found too.
+- **One entry per mix file** (`recent_mix_id`), so saving it later makes it the saved mix in the list. An unsaved
+  mix is deleted when a new mix replaces it, so the snapshot holds its songs and sidecar; resuming one whose files
+  are gone restores it as the current mix, not saved (it replaces an unsaved current mix, as a new mix would).
+- **Resuming plays the mix as it is now** (tidied up or edited meanwhile) from its song by file, else the song now
+  in its place; the point as for stations (10 s, 15 s from the end), with the service's seek when Kodi starts the
+  song from its beginning (`recent_mix_resume.json`). The mix's history records "restored" and "resumed".
+
+Not done: the first screen's "Current mix" is unchanged (a resumed saved mix that isn't the current mix shows as
+"Playing mix", as before).
 
 ### I53 · Recent stations, resumed where they left off
 
