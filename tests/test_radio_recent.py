@@ -57,8 +57,9 @@ class ListTest(RecentTestCase):
         self.assertEqual(os.path.basename(item.getArt("icon")), f"icon-{main.PLAYING_ICON}.png")
         self.assertEqual(plugin_query(url)["action"], "radio_info")  # the playing one: its information
         self.assertFalse(is_folder)
-        self.assertEqual([label for label, _action in item.context_menu],
-                         ["Station information", "Start afresh from its picked song"])
+        self.assertEqual([label for label, _action in item.context_menu],  # as the first screen's Current station
+                         ["Information", "Save as favourite station", "Scan again", "Stop radio"])
+        self.assertEqual(plugin_query(item.getProperty("MusicIP.InfoAction"))["action"], "radio_info")
 
     def test_a_stopped_station_says_where_it_left_off(self):
         self.start()
@@ -71,7 +72,10 @@ class ListTest(RecentTestCase):
         self.assertEqual(os.path.basename(item.getArt("icon")), "icon-radio.png")
         self.assertEqual(plugin_query(url)["action"], "radio_resume_recent")
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Start afresh from its picked song", "Remove from recent stations"])
+                         ["Resume where it left off", "Play from the start", "Information", "Save as favourite station",
+                          "Remove from recent stations"])
+        self.assertEqual(plugin_query(item.context_action("Play from the start"))["action"], "radio_restart_recent")
+        self.assertEqual(plugin_query(item.getProperty("MusicIP.InfoAction"))["action"], "radio_recent_info")
         (entry,) = self.entries()
         self.assertEqual((entry["ended"], entry["current_seconds"], entry["position"]), ("manual_stop", 95, 2))
 
@@ -297,9 +301,71 @@ class FavouriteTest(RecentTestCase):
         self.assertEqual(state["current_position"], 0)
         self.assertEqual(len(self.entries()), 1)
 
+    def test_a_station_that_left_off_can_be_saved_as_a_favourite_from_the_list(self):
+        self.start()
+        self.play_on(2, 40)
+        self.run_plugin(action="radio_stop")
+        (entry,) = self.entries()
+        (_url, item, _folder), = self.listed()
+        self.assertEqual(plugin_query(item.context_action("Save as favourite station"))["action"], "radio_save_recent")
+        self.run_plugin(action="radio_save_recent", id=entry["id"])
+        (favourite,) = main.load_radio_favourites()
+        (saved,) = self.entries()  # in its place: it didn't play
+        self.assertEqual((saved["id"], saved["favourite_id"], saved["last_ts"]), (entry["id"], favourite["id"], entry["last_ts"]))
+        self.assertEqual(self.snapshot(entry["id"])["favourite_id"], favourite["id"])
+        self.assertEqual(self.radio()["phase"], "off")  # nothing starts
+        self.assertIn("saved as favourite", kodi.log_text())
+        (_url, item, _folder), = self.listed()
+        self.assertEqual([label for label, _action in item.context_menu],
+                         ["Resume where it left off", "Play from the start", "Information", "Station settings...",
+                          "Rename", "Remove from recent stations"])
+        self.assertEqual(plugin_query(item.context_action("Play from the start"))["action"], "radio_play_favourite")
+        self.run_plugin(action="radio_save_recent", id=entry["id"])
+        self.assertEqual(len(main.load_radio_favourites()), 1)  # once
+
+    def test_the_favourites_list_resumes_a_favourites_latest_session_too(self):
+        self.start()
+        self.run_plugin(action="radio_save_favourite")
+        favourite_id = self.radio()["favourite_id"]
+        kodi.directory_items.clear()
+        self.run_plugin(action="radio_favourites")
+        (url, item, _folder), = kodi.directory_items
+        self.assertEqual(plugin_query(url)["action"], "radio_info")  # it plays: the click opens its information
+        self.assertEqual(os.path.basename(item.getArt("icon")), f"icon-{main.PLAYING_ICON}.png")
+        self.assertEqual([label for label, _action in item.context_menu],
+                         ["Information", "Station settings...", "Rename", "Scan again", "Stop radio"])
+        self.run_plugin(action="radio_stop")
+        kodi.directory_items.clear()
+        self.run_plugin(action="radio_favourites")
+        (url, item, _folder), = kodi.directory_items
+        self.assertEqual(plugin_query(url)["action"], "radio_play_favourite")
+        resume = plugin_query(item.context_action("Resume where it left off"))
+        self.assertEqual((resume["action"], resume["id"]), ("radio_resume_recent", self.entries()[0]["id"]))
+        self.assertEqual(self.entries()[0]["favourite_id"], favourite_id)
+
     def resume_first(self):
         self.run_plugin(action="radio_resume_recent", id=self.entries()[0]["id"])
         return self.radio()
+
+
+class InformationTest(RecentTestCase):
+    def test_a_station_that_left_off_shows_where_it_left_off(self):
+        self.start()
+        self.play_on(2, 95)
+        label = self.radio()["current_label"]
+        self.run_plugin(action="radio_stop")
+        self.run_plugin(action="radio_recent_info", id=self.entries()[0]["id"])
+        window = kodi.windows[-1]
+        self.assertTrue(window.properties["facts"].startswith("Picked song: "), window.properties["facts"])
+        self.assertIn("| today ", window.properties["facts"])
+        self.assertIn(f"Left off at: {label} (1:35)", window.properties["text"])
+        self.assertIn("Last played: ", window.properties["text"])
+        self.assertNotIn("Now playing", window.properties["text"])
+
+    def test_the_playing_one_shows_the_station_as_it_plays(self):
+        self.start()
+        self.run_plugin(action="radio_recent_info", id=self.entries()[0]["id"])
+        self.assertIn("Now playing: ", kodi.windows[-1].properties["text"])
 
 
 class StartAfreshTest(RecentTestCase):
@@ -345,6 +411,10 @@ class SizeTest(RecentTestCase):
         entry_id = self.entries()[0]["id"]
         (_url, item, _folder), = self.listed()
         self.assertEqual(plugin_query(item.context_action("Remove from recent stations"))["id"], entry_id)
+        self.run_plugin(action="radio_remove_recent", id=entry_id)  # it asks first: No
+        self.assertEqual(len(self.entries()), 1)
+        self.assertIn("It can't be resumed then.", kodi.dialog_calls[-1][1][1])
+        kodi.respond("yesno", True)
         self.run_plugin(action="radio_remove_recent", id=entry_id)
         self.assertEqual(self.entries(), [])
         self.assertBuiltin("Container.Refresh")

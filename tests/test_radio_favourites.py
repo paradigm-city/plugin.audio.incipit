@@ -225,7 +225,7 @@ class FavouriteInfoTest(RadioBase):
                                      "intent": "dreamy downtempo", "saved_ts": 1792000000, "openness": 3, "drift": 2}])
         self.run_plugin(action="radio_favourites")
         (item,) = [item for _url, item, _folder in kodi.directory_items]
-        self.assertEqual(item.context_menu[0][0], "Information")
+        self.assertEqual(item.context_menu[1][0], "Information")  # after "Play from the start"
         self.assertEqual(item.getMusicInfoTag().getTitle(), "")  # no title: Kodi adds no "Information" for a music file
         self.run_plugin(action="radio_favourite_info", id="f1")
         window = kodi.windows[-1]
@@ -531,7 +531,8 @@ class FavouriteStationsTest(RadioBase):
         self.assertEqual(item.getLabel(), f"1. {self.favourites()[0]['name']}")
         self.assertFalse(is_folder)
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Information", "Station settings...", "Rename", "Remove from favourites"])
+                         ["Resume where it left off", "Play from the start", "Information", "Station settings...",
+                          "Rename", "Remove from favourite stations"])  # it was played: its recent session resumes
         self.assertTrue(item.getLabel2().endswith("| Balanced | Drift slowly"))
 
     def test_a_favourite_keeps_the_settings_it_was_saved_with(self):

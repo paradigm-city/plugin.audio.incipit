@@ -68,7 +68,8 @@ class FollowTest(RecentMixTestCase):
         self.assertEqual(item.getLabel2(), "Playing now: Artist 1 - Song 1")
         self.assertEqual(os.path.basename(item.getArt("icon")), f"icon-{main.PLAYING_ICON}.png")
         self.assertEqual((plugin_query(url)["action"], is_folder), ("browse_saved_mix", True))  # the playing one opens
-        self.assertEqual([label for label, _action in item.context_menu], ["Open the mix"])
+        self.assertEqual([label for label, _action in item.context_menu],  # as the first screen's Playing mix
+                         ["Information", "Checks...", "Rename", "Check consistency"])
         self.assertIn("Recent mixes: added", kodi.log_text())
 
     def test_each_new_song_and_now_and_then_the_point_it_has_reached(self):
@@ -94,7 +95,9 @@ class FollowTest(RecentMixTestCase):
         self.assertTrue(item.getLabel2().startswith("Left off at Artist 3 - Song 3 (1:35) | today "), item.getLabel2())
         self.assertEqual((plugin_query(url)["action"], is_folder), ("mix_resume_recent", False))
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Open the mix", "Remove from recent mixes"])
+                         ["Resume where it left off", "Play from the start", "Open the mix", "Information", "Checks...",
+                          "Rename", "Check consistency", "Remove from recent mixes"])
+        self.assertEqual(plugin_query(item.context_action("Play from the start"))["action"], "mix_play")
 
     def test_a_short_gap_between_songs_is_not_a_stop(self):
         self.play(self.save_mix(SONGS[:6]))
@@ -198,7 +201,8 @@ class ResumeTest(RecentMixTestCase):
         (_url, item, _folder), = [listed for listed in self.listed() if listed[1].getLabel2().startswith("Left")]
         self.assertTrue(item.getLabel2().endswith("| not saved"))
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Remove from recent mixes"])  # nothing to open
+                         ["Resume where it left off", "Play from the start", "Remove from recent mixes"])  # nothing to open
+        self.assertEqual(plugin_query(item.context_action("Play from the start"))["start"], "1")  # restored first
         self.resume(main.recent_mix_id(first))
         self.assertEqual(main.load_mix_by_cache_path(first), SONGS[:6])
         self.assertEqual(main.get_current_mix_cache_path(), first)
@@ -226,6 +230,45 @@ class ResumeTest(RecentMixTestCase):
         self.assertNotified("Already playing")
         self.assertEqual(kodi.player.position, 2)
 
+    def test_play_from_the_start(self):
+        cache_path = self.stopped_mix(position=3, seconds=60)
+        kodi.builtins.clear()
+        self.run_plugin(action="mix_play", cache_path=cache_path)
+        self.assertEqual(kodi.playlist_files(), SONGS[:6])
+        self.assertEqual((kodi.player.position, kodi.player.time), (0, 0.0))
+        self.assertNotified("Playing")
+        self.assertBuiltin("Container.Update(plugin://plugin.audio.incipit/?action=browse_saved_mix")
+        self.assertIn("Play from the start:", kodi.log_text())
+        self.tick()
+        self.assertEqual((self.entries()[0]["position"], self.entries()[0]["ended"]), (0, ""))
+
+    def test_play_from_the_start_of_a_mix_whose_files_are_gone(self):
+        first = self.save_mix(SONGS[:6], saved=False)
+        self.play(first)
+        self.play_on(3, 40)
+        second = self.save_mix(SONGS[10:16], saved=False)
+        self.play(second)
+        self.run_plugin(action="mix_resume_recent", id=main.recent_mix_id(first), start="1")
+        self.assertEqual(main.get_current_mix_cache_path(), first)
+        self.assertEqual((kodi.player.position, kodi.player.time), (0, 0.0))
+        self.assertNotIn("Resumed from the recent mixes",
+                         main.build_mix_history_text(main.get_saved_mix_metadata(first)))
+
+    def test_the_playing_mix_isnt_played_again(self):
+        cache_path = self.save_mix(SONGS[:6])
+        self.play(cache_path)
+        self.play_on(2, 10)
+        self.run_plugin(action="mix_play", cache_path=cache_path)
+        self.assertNotified("Already playing")
+        self.assertEqual(kodi.player.position, 2)
+
+    def test_rename_from_the_menu(self):
+        cache_path = self.stopped_mix()
+        kodi.respond("keyboard", "Night Drive")
+        self.run_plugin(action="mix_rename", cache_path=cache_path)
+        self.assertEqual(main.mix_name(main.get_saved_mix_metadata(cache_path)), "Night Drive")
+        self.assertEqual(self.listed()[0][1].getLabel(), "Night Drive")
+
     def test_resuming_ends_a_playing_station(self):
         self.stopped_mix()
         main.save_radio_state({"phase": "playing", "queue": [{"file": SONGS[19], "label": "x"}], "seed": SONGS[19]})
@@ -252,6 +295,10 @@ class SizeTest(RecentMixTestCase):
         self.play(self.save_mix(SONGS[:6]))
         self.stop_player()
         entry_id = self.entries()[0]["id"]
+        self.run_plugin(action="mix_remove_recent", id=entry_id)  # it asks first: No
+        self.assertEqual(len(self.entries()), 1)
+        self.assertIn("The saved mix stays.", kodi.dialog_calls[-1][1][1])
+        kodi.respond("yesno", True)
         self.run_plugin(action="mix_remove_recent", id=entry_id)
         self.assertEqual(self.entries(), [])
         self.assertBuiltin("Container.Refresh")

@@ -52,7 +52,7 @@ class CurrentMixTest(Screens, KodiTestCase):
         self.assertEqual(item.getLabel2(), "01 Ace of Spades | 2 tracks | not saved")
         self.assertEqual(os.path.basename(item.getArt("icon")), "DefaultMusicPlaylists.png")
         self.assertEqual([label for label, _a in item.context_menu],
-                         ["Save mix", "Information", "Check consistency", "Checks..."])
+                         ["Play from the start", "Information", "Save mix", "Checks...", "Check consistency"])
         self.assertIn("Saved: not yet", item.getProperty("Plot"))
 
     def test_saving_lists_the_mix_and_keeps_it_current(self):
@@ -134,6 +134,7 @@ class CurrentMixTest(Screens, KodiTestCase):
 
     def test_a_deleted_current_mix_is_not_shown(self):
         cache_path = self.save_mix([SEED, T1])
+        kodi.respond("yesno", True)
         self.run_plugin(action="cleanup_saved_mix", cache_path=cache_path)
         self.assertEqual(main.get_current_mix_cache_path(), "")
         self.assertNotIn("Current mix", self.root() + self.mix_mode())
@@ -205,7 +206,7 @@ class WhatPlaysTest(Screens, KodiTestCase):
         self.assertEqual(item.getLabel2(), "Night Drive: Air - Kelly")
         self.assertEqual(os.path.basename(item.getArt("icon")), "icon-playing-red.png")
         self.assertEqual([label for label, _a in item.context_menu],
-                         ["Station information", "Save as favourite station", "Scan again", "Stop radio"])
+                         ["Information", "Save as favourite station", "Scan again", "Stop radio"])
         self.assertIn("Current mix", self.mix_mode())
         main.save_radio_state({"phase": "off"})  # stopped
         self.assertNotIn("Current station", self.root())
@@ -243,10 +244,12 @@ class WhatPlaysTest(Screens, KodiTestCase):
         self.assertIn("Current mix", self.mix_mode())
 
     def test_a_favourite_station_is_not_offered_as_favourite_again(self):
+        main.save_radio_favourites([{"id": "f1", "number": 1, "name": "Kelly", "seed": SEED}])
         main.save_radio_state({"phase": "playing", "favourite_id": "f1", "current_label": "Air - Kelly"})
         self.root()
         _url, item, _folder = item_by_label("Current station")
-        self.assertNotIn("Save as favourite station", [label for label, _a in item.context_menu])
+        self.assertEqual([label for label, _a in item.context_menu],  # a favourite's own entries instead
+                         ["Information", "Station settings...", "Rename", "Scan again", "Stop radio"])
 
 
 class SaveFromTheMixTest(KodiTestCase):

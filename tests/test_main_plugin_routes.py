@@ -139,8 +139,8 @@ class SavedMixListingTest(KodiTestCase):
         self.assertEqual(broken.getProperty("MusicIP.Inconsistent"), "true")
         self.assertEqual(broken.getLabel2(), "01 Overkill | 18:29 | Inconsistent: 1 missing | Update library before repair")
         labels = [label for label, _action in broken.context_menu]
-        self.assertEqual(labels, ["Information", "Check consistency", "Update library before repair",
-                                  "Checks...", "Delete this mix"])
+        self.assertEqual(labels, ["Play from the start", "Information", "Checks...", "Rename", "Check consistency",
+                                  "Update library before repair", "Remove from saved mixes"])
 
     def test_repair_offered_once_library_no_longer_lists_missing_file(self):
         self.run_plugin(action="saved_mixes_by_date", date="2026-10-05")
@@ -155,6 +155,10 @@ class SavedMixListingTest(KodiTestCase):
         self.assertEqual(self.listed_labels(), ["No saved mixes for this date."])
 
     def test_cleanup_actions(self):
+        self.run_plugin(action="cleanup_saved_mix", cache_path=self.ok_mix)  # it asks first: No
+        self.assertTrue(os.path.exists(self.ok_mix))
+        self.assertIn("Its files are deleted.", kodi.dialog_calls[-1][1][1])
+        kodi.respond("yesno", True)
         self.run_plugin(action="cleanup_saved_mix", cache_path=self.ok_mix)
         self.assertFalse(os.path.exists(self.ok_mix))
         self.assertNotified("Removed mix.")
