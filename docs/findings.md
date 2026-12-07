@@ -8,7 +8,7 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-07
 
 ## Open
 
@@ -47,6 +47,29 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F66 · The context menus of stations and mixes differed from list to list
+
+Found on 2026-12-07 when the listener asked to check them. The same kind of item had different menus depending on
+where it was listed:
+
+- "Station information" on the Current station and the playing recent station, "Information" in the favourites; a
+  recent station that didn't play had no Information at all (nor an Info key action).
+- "Start afresh from its picked song" in Recent stations; the favourites only by a click. A favourite's settings and
+  Rename only in the favourites list, not for the same favourite in Recent stations or as the Current station.
+- A recent station couldn't be saved as a favourite without playing it.
+- Mixes: "Open the mix" only in Recent mixes; Rename only inside Checks...; no way to play a saved or current mix
+  from its start without opening it; "Save mix" first on the Current mix, Information first elsewhere.
+- Removal: "Delete this mix" deleted a saved mix's files without asking, "Remove from favourites" asked, "Remove
+  from recent stations/mixes" didn't.
+- A favourite that was playing could be clicked in the favourites list and started again, fresh, losing its
+  session's place (the recent list sent the playing one to its information).
+
+Fixed in 545cd9f (2026-12-07, roadmap I55): one menu builder each for stations and mixes, the same entries in the
+same order wherever they apply, every removal asks, the playing item is marked and opens instead of restarting.
+
+**Test:** `test_radio_recent.FavouriteTest`, `test_radio_recent.InformationTest`, `test_mix_recent.ResumeTest`,
+`test_main_plugin_routes.SavedMixListingTest.test_cleanup_actions`
 
 ### F62 · A station plays its picked song again in other editions
 
