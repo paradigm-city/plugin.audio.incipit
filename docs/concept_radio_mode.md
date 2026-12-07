@@ -48,6 +48,18 @@ The Radio screen then offers:
 - If scanning stops (player stop, other playback), the radio switches off too. The service allows 3 seconds after scanning starts before checking, while the plugin starts the snippets.
 - A Kodi restart switches the radio off.
 
+## Recent stations
+
+Since 2026-12-07 (the listener's wish, roadmap I53): the idea is always to be able to pick up where the listener left off. Radio mode lists **Recent stations (n)** next to the favourite stations, the most recent first: favourites and stations that weren't saved alike. How many: Settings > Radio > Stations > **Recent stations to keep** (0 to 50, 10 by default; 0 keeps none, and a lowered value shortens the list).
+
+- **What is kept.** Each station has an id of its own (`recent_id`), kept when it is resumed. Its state is kept (a snapshot) when it starts, with each new song and when it ends, however it ends: Stop radio, the player's Stop, Scan again, another station (picked, from a song, from the favourites or resumed), a mix, other media, Kodi's restart (also after a crash: the state file still says it played). With it, how far the playing song had got: the service notes it each second (`current_seconds`). When it ends, copies of its collages are kept too, as the next station's replace them.
+- **Resuming** (a click): the station's playlist is played again, the songs it had queued and its last played ones, from the song it was playing at the point it had reached. A song less than 10 s in starts from its beginning; one within 15 s of its end gives way to the next song. When Kodi starts the song from its beginning anyway, the service seeks to the point (once, within the first 20 s). The station keeps the songs it has had (none repeats), what its checks turned down, its name, picked song, history (with "Resumed from the recent stations" and when and why it had stopped) and collages; its settings are followed as they are now (Radio's, or a favourite's own as saved now), like any change of settings while it plays. Its refills go on from its last queued song, as before it stopped.
+- **Favourites.** A favourite is listed once, with its latest session, under its number and name as they are now. Played from the favourites it still starts fresh from its picked song, and that new session takes its place in the list. A station that is resumed and then saved becomes that favourite in the list (the same entry). A favourite removed since plays on as an unsaved station.
+- **The list.** The playing station comes first, "Playing now: *song*", with the playing icon; it opens the station's information. The others say "Left off at *song* (2:31) | today 14:05", with their collage (a favourite: its artwork). Context menu: **Resume where it left off**, **Start afresh from its picked song** (a favourite as from its list, an unsaved station as a new station from its picked song), **Remove from recent stations**.
+- Everything is in the Radio log ("Recent stations: ..."): each station kept, with where it was, what it holds and why; each that leaves the list and why; each resume with its point, how it was chosen and the seek.
+
+The store (`recent.py`) knows nothing of stations: the recent mixes are to use it too (roadmap I54).
+
 ## Possible improvements
 
 In [roadmap.md](roadmap.md) (Radio): carry on when the station's own playlist plays again (I5; seen on 2026-10-24: station "Cold Precision Electro" stopped at 13:33 with `player_stop` when Kodi lost its display and audio device; when the device came back at 16:41, Kodi played the remaining two songs and fell silent), a favourite's own songs per refill (I6), describing the seed once on a station that stays close (I7), the artist rule over the queue for unchecked refills (I8).
@@ -55,7 +67,7 @@ In [roadmap.md](roadmap.md) (Radio): carry on when the station's own playlist pl
 ## Not included
 
 - Radio sessions are not mixes: they are neither the current mix nor listed under **Saved mixes**.
-- Radio's own settings (Settings > **Radio**): **Stations** (variety, no artist repeat within N songs, name stations, vary a favourite's first song), **Checks** (keep Radio on track, drift, songs per refill), **Character** (tolerance or off), **Intent** (perspective or off, accept borderline) and **Scan stations** (excerpt length, start offset); see [concept_incipit.md](concept_incipit.md). A favourite station keeps its own ("Station settings...").
+- Radio's own settings (Settings > **Radio**): **Stations** (variety, no artist repeat within N songs, name stations, vary a favourite's first song, recent stations to keep), **Checks** (keep Radio on track, drift, songs per refill), **Character** (tolerance or off), **Intent** (perspective or off, accept borderline) and **Scan stations** (excerpt length, start offset); see [concept_incipit.md](concept_incipit.md). A favourite station keeps its own ("Station settings...").
 
 ## State
 
@@ -67,8 +79,11 @@ The plugin and the service share `radio_mode_state.json` in the add-on profile:
 - `seen`: songs already played or queued in this session (up to 5000)
 - `rejected`: songs the station's checks turned down (up to 5000), with `rejected_with`, the Character and Intent they were judged with; removed when the station stops
 - `seeds`: the songs that seeded the station's mixes
-- `current_*`: the song playing now
+- `current_*`: the song playing now; `current_seconds`: how far it has got
+- `recent_id`: the station's id among the recent stations; `resume_seconds`, `resume_song`: a resumed station's point, until the service has checked that Kodi began there
 - `stop_reason`: why the radio stopped (`manual_stop`, `player_stop`, `external_playback`, `startup_reset`, …)
+
+The recent stations are kept in `recent_stations/` in the add-on profile: `index.json` (the list), a snapshot `<id>.json` per station (its state, without what belongs to the playback that ended) and copies of its collages.
 
 While scanning, Discovery mode's own state carries `owner: "radio"`.
 

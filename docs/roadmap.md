@@ -68,6 +68,27 @@ checks, then fill back with "More like this"; or remake from the seed, I3) or to
 change of its settings since 2026-11-20).
 Five decisions are still open; see the concept.
 
+#### I54 · Recent mixes, resumed where they left off
+
+From the listener, 2026-12-07, as the second step of I53: "the same infrastructure and logic also for mixes", so
+the listener can always pick up where they left off. On the store the recent stations use (`recent.py`: an index,
+a snapshot per entry, its own pictures, at most a set number), in its own folder (`recent_mixes`), with its own
+setting (Mixing > "Recent mixes to keep") and a "Recent mixes" folder in Mix mode. Saved mixes and the unsaved
+current mix alike; an unsaved mix that is saved later becomes the saved mix in the list.
+
+What differs from a station, to be settled when it is built:
+
+- **Knowing that a mix plays.** A station has its state, which the service's tick updates; a mix has none. The
+  first screen finds the playing mix by comparing the playlist with the current and saved mixes
+  (`match_playing_mix`). The service would need a light tick of its own for a playing mix: its file, the song and
+  the point it had reached, noted with each new song and when the mix stops or is replaced.
+- **An unsaved mix is deleted** when the next new mix replaces it (`create_current_mix`), so its entry must keep
+  its songs (and labels) in its snapshot, not only its file. Saving it keeps its file: the entry then refers to the
+  saved mix, which may have changed meanwhile (tidy-up, More/Less like this); it resumes at its song by file, else
+  by position.
+- **Edits of the playlist** (songs taken out, moved, queued from the library) don't end a mix as they end a
+  station; what counts as "this mix still playing" needs the same shares as `match_playing_mix`.
+
 ### Radio
 
 #### I5 · Carry on when the station's own playlist plays again
@@ -538,6 +559,35 @@ From concept_ai_mix_assist.md (*Build decisions*). Placing the labels of value s
 percentiles. Only needed for advanced sliders, which are not built.
 
 ## Done
+
+### I53 · Recent stations, resumed where they left off
+
+From the listener, 2026-12-07: "keep a log of recently played Radio stations, so that the last playing state can be
+restored and resumed", favourites and unsaved stations alike, the number configurable, under Radio mode as "Recent
+stations"; a station picked from the list and then saved becomes the saved station there. "The idea is always to
+be able to pick up where the listener left off." Built the same day on `feature/recent-stations`; the mixes follow
+as I54.
+
+Radio mode lists "Recent stations (n)" next to the favourites (Settings > Radio > Stations > "Recent stations to
+keep", 0 to 50, 10 by default; 0 keeps none). Each station has an id of its own (`recent_id`), which it keeps when
+it is resumed. Its state is kept in `recent_stations/` in the add-on's data folder (`recent.py`: `index.json`, a
+snapshot `<id>.json` per station, copies of its collages): when it starts, with each new song, and when it ends,
+however it ends (Stop radio, the player's Stop, Scan again, another station, a mix, other media, Kodi's restart).
+The service notes each second how far the playing song has got (`current_seconds`). A click resumes a station: its
+playlist (the songs it had queued and its last 10 played) from the song it was playing, at the point it had
+reached (from 10 s in; within 15 s of its end, the next song), with the songs it has had (none repeats), what its
+checks turned down, its name, history and collages; its settings as they are now (a favourite's own as saved now;
+a removed favourite plays on as an unsaved station). When Kodi doesn't start the song at that point, the service
+seeks there. The station's history says "Resumed from the recent stations" with when and why it had stopped. A
+favourite is listed once, with its latest session: played from the favourites it still starts fresh, and that
+session takes its place. Context menu: "Resume where it left off", "Start afresh from its picked song" (a favourite
+as from its list), "Remove from recent stations"; the playing station is listed first ("Playing now") and opens its
+information. Everything it does is in the Radio log ("Recent stations: ...").
+
+Related: I5 (a station carrying on when its playlist plays again) is covered for the listener's side: a station
+that stopped can be resumed from the list, with its checks' verdicts; Kodi playing on by itself after a stop still
+doesn't carry the station on. I50 D ("where it left off" for a favourite's fresh start) stays open: the recent
+list resumes a session, the favourite still starts fresh.
 
 ### I49 · A favourite doesn't always open with the same song
 
