@@ -87,6 +87,7 @@ class KodiTestCase(unittest.TestCase):
         service.METADATA_REFRESH_LAST_REFRESH_TS = 0
         service.LIBRARY_UPDATE.update(scan_finished=False, first_tick_ts=0.0, resume_checked=False)
         service.RADIO_TICK_SUMMARY["text"] = ""
+        service.MIX_PLAYBACK.update(song="", cache_path="", seconds=0, noted_ts=0, not_playing_since=0)
 
         # Keep tests independent of the user's locale settings in Kodi.
         kodi.kodi_settings["musicfiles.trackformat"] = "[%N. ]%A - %T"
