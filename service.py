@@ -2345,6 +2345,112 @@ def refresh_screens_when_playback_changes() -> None:
         log_general(f"Playback changed, but the visible screen could not be redrawn: {exc}", xbmc.LOGWARNING)
 
 
+# --- Recent mixes (roadmap I54): the service follows a playing mix, which has no state of its own ---------------
+# What it last saw: the playing song (its file; a new one makes it ask which mix plays), the mix (its file, "" for
+# other playback), where the song had got to, when that was last noted in the mix's entry, since when nothing
+# plays. Only when the playing song changes does it ask which mix plays (main.match_playing_mix reads the playlist
+# and the mixes), so the once-a-second tick stays light.
+MIX_PLAYBACK: dict = {"song": "", "cache_path": "", "seconds": 0, "noted_ts": 0, "not_playing_since": 0}
+
+
+def end_recent_mix(plugin, why: str) -> None:
+    """The followed mix stopped playing: kept once more, as it ended, with the last point seen."""
+    cache_path = MIX_PLAYBACK["cache_path"]
+    if cache_path:
+        log_mixing(f"Recent mixes: {os.path.basename(cache_path)!r} stopped playing ({why}) at "
+                   f"{path_to_label(MIX_PLAYBACK['song'])!r}, {MIX_PLAYBACK['seconds']} s in.")
+        try:
+            plugin.remember_mix(cache_path, MIX_PLAYBACK["song"], MIX_PLAYBACK["seconds"], why, final=True)
+        except Exception as exc:
+            log_mixing(f"Recent mixes: could not keep {cache_path!r} ({why}): {exc}", xbmc.LOGWARNING)
+    MIX_PLAYBACK.update(song="", cache_path="", seconds=0, noted_ts=0, not_playing_since=0)
+
+
+def run_recent_mix_tick() -> None:
+    """Follow a playing mix for the recent mixes: keep it with each new song, note its point now and then, and keep
+    it as it ended when it stops (after RADIO_STOP_GRACE_SECONDS: songs have short gaps) or other playback (the
+    radio, Discovery, another mix, a video, songs that aren't a mix) replaces it."""
+    plugin = load_plugin_module()
+    now = int(time.time())
+    if plugin.recent_mixes_size() <= 0:
+        MIX_PLAYBACK.update(song="", cache_path="", seconds=0, noted_ts=0, not_playing_since=0)
+        return
+    if radio_is_active() or load_discovery_state().get("enabled"):
+        end_recent_mix(plugin, "radio" if radio_is_active() else "discovery")
+        return
+    player = xbmc.Player()
+    try:
+        playing = bool(player.isPlayingAudio())  # stays True while paused
+        video = bool(player.isPlayingVideo())
+    except Exception:
+        playing, video = False, False
+    if not playing:
+        if video:
+            end_recent_mix(plugin, "other_media")
+        elif MIX_PLAYBACK["cache_path"]:
+            since = int(MIX_PLAYBACK["not_playing_since"] or 0)
+            if since <= 0:
+                MIX_PLAYBACK["not_playing_since"] = now
+            elif now - since >= RADIO_STOP_GRACE_SECONDS:
+                end_recent_mix(plugin, "player_stop")
+        else:
+            MIX_PLAYBACK["song"] = ""  # a later song, even the same one, is looked at again
+        return
+    MIX_PLAYBACK["not_playing_since"] = 0
+    try:
+        song = str(player.getPlayingFile() or "")
+        seconds = int(player.getTime() or 0)
+    except Exception:
+        return
+    if not song:
+        return
+    if song == MIX_PLAYBACK["song"]:
+        if MIX_PLAYBACK["cache_path"]:
+            MIX_PLAYBACK["seconds"] = seconds
+            if now - int(MIX_PLAYBACK["noted_ts"] or 0) >= plugin.RECENT_MIX_NOTE_SECONDS:
+                MIX_PLAYBACK["noted_ts"] = now
+                plugin.note_mix_point(MIX_PLAYBACK["cache_path"], song, seconds)
+        return
+    cache_path = plugin.playing_mix_cache_path()
+    if MIX_PLAYBACK["cache_path"] and cache_path != MIX_PLAYBACK["cache_path"]:
+        end_recent_mix(plugin, "replaced" if cache_path else "other_playback")
+    MIX_PLAYBACK.update(song=song, cache_path=cache_path, seconds=seconds, noted_ts=now)
+    if not cache_path:
+        return
+    seconds = seek_to_mix_resume_point(plugin, song, seconds)
+    MIX_PLAYBACK["seconds"] = seconds
+    plugin.remember_mix(cache_path, song, seconds, "a new song")
+
+
+def seek_to_mix_resume_point(plugin, song: str, seconds: int) -> int:
+    """A mix resumed from the recent mixes begins its song at the point it had reached (StartOffset); when Kodi
+    started it from its beginning instead, seek there, once, within the first seconds. Returns the song's point."""
+    point = plugin.take_mix_resume_point()
+    wanted = int(point.get("seconds") or 0)
+    if wanted <= 0:
+        return seconds
+    key = normalize_discovery_playback_path
+    if key(song) != key(str(point.get("song") or "")):
+        log_mixing(f"Recent mixes: the resumed mix plays {song!r}, not the song it was resumed at; no seek.")
+        return seconds
+    waited = int(time.time()) - int(point.get("ts") or 0)
+    if waited > plugin.RECENT_RESUME_SEEK_SECONDS:
+        log_mixing(f"Recent mixes: the resumed song started {waited} s ago; too late to seek to "
+                   f"{plugin.format_song_time(wanted)}.")
+        return seconds
+    if seconds >= wanted - 5:
+        log_mixing(f"Recent mixes: the resumed song began at {plugin.format_song_time(seconds)}, where it had got to.")
+        return seconds
+    try:
+        xbmc.Player().seekTime(float(wanted))
+    except Exception as exc:
+        log_mixing(f"Recent mixes: could not seek the resumed song to {wanted} s: {exc}", xbmc.LOGWARNING)
+        return seconds
+    log_mixing(f"Recent mixes: Kodi started the resumed song at {plugin.format_song_time(seconds)}; sought to "
+               f"{plugin.format_song_time(wanted)}, where it had got to.")
+    return wanted
+
+
 def reset_radio_mode_on_startup() -> None:
     state = load_radio_state()
     if str(state.get("phase") or "off") == "playing":  # Kodi ended while it played: it can be resumed
@@ -3682,6 +3788,11 @@ def main() -> None:
             log_radio(f"Radio mode tick failed: {exc}", xbmc.LOGERROR)
 
         try:
+            run_recent_mix_tick()
+        except Exception as exc:
+            log_mixing(f"Recent mixes tick failed: {exc}", xbmc.LOGERROR)
+
+        try:
             refresh_screens_when_playback_changes()
         except Exception as exc:
             log_general(f"Following the playback on the first screen failed: {exc}", xbmc.LOGERROR)
@@ -3721,6 +3832,11 @@ def main() -> None:
 
         if monitor.waitForAbort(1):
             break
+
+    try:  # Kodi closes while a mix plays: it is kept where it was
+        end_recent_mix(load_plugin_module(), "kodi_exit")
+    except Exception as exc:
+        log_mixing(f"Recent mixes: could not keep the playing mix at Kodi's end: {exc}", xbmc.LOGWARNING)
 
     try:
         state = load_discovery_state()

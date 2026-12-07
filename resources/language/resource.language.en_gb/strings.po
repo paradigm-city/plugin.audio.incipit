@@ -68,6 +68,14 @@ msgctxt "#30318"
 msgid "Replaces missing files in saved mixes on its own when the library has a safe match (the same song, moved or re-tagged). Uncertain cases are left for \"Auto-repair this mix\" in the mix's context menu."
 msgstr ""
 
+msgctxt "#30319"
+msgid "Recent mixes to keep"
+msgstr ""
+
+msgctxt "#30320"
+msgid "How many mixes Mix mode lists under \"Recent mixes\", the most recent first: saved mixes and the current mix you didn't save alike, so you can pick up where you left off. Each resumes with the song it was playing, at the point it had reached. A mix you didn't save is kept with its songs, so it can be resumed after a new mix has replaced it; it comes back as the current mix, to save if you like. 0: none are kept."
+msgstr ""
+
 msgctxt "#30402"
 msgid "Keep new mixes on track"
 msgstr ""
