@@ -52,7 +52,7 @@ class CurrentMixTest(Screens, KodiTestCase):
         self.assertEqual(item.getLabel2(), "01 Ace of Spades | 2 tracks | not saved")
         self.assertEqual(os.path.basename(item.getArt("icon")), "DefaultMusicPlaylists.png")
         self.assertEqual([label for label, _a in item.context_menu],
-                         ["Play from the start", "Information", "Save mix", "Checks...", "Check consistency"])
+                         ["Play", "Information", "Save mix", "Checks...", "Check consistency"])
         self.assertIn("Saved: not yet", item.getProperty("Plot"))
 
     def test_saving_lists_the_mix_and_keeps_it_current(self):

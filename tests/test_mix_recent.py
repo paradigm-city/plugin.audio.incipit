@@ -95,9 +95,9 @@ class FollowTest(RecentMixTestCase):
         self.assertTrue(item.getLabel2().startswith("Left off at Artist 3 - Song 3 (1:35) | today "), item.getLabel2())
         self.assertEqual((plugin_query(url)["action"], is_folder), ("mix_resume_recent", False))
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Play from the start", "Open the mix", "Information", "Checks...",
+                         ["Resume", "Play", "Open the mix", "Information", "Checks...",
                           "Rename", "Check consistency", "Remove from recent mixes"])
-        self.assertEqual(plugin_query(item.context_action("Play from the start"))["action"], "mix_play")
+        self.assertEqual(plugin_query(item.context_action("Play"))["action"], "mix_play")
 
     def test_a_short_gap_between_songs_is_not_a_stop(self):
         self.play(self.save_mix(SONGS[:6]))
@@ -201,8 +201,8 @@ class ResumeTest(RecentMixTestCase):
         (_url, item, _folder), = [listed for listed in self.listed() if listed[1].getLabel2().startswith("Left")]
         self.assertTrue(item.getLabel2().endswith("| not saved"))
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Play from the start", "Remove from recent mixes"])  # nothing to open
-        self.assertEqual(plugin_query(item.context_action("Play from the start"))["start"], "1")  # restored first
+                         ["Resume", "Play", "Remove from recent mixes"])  # nothing to open
+        self.assertEqual(plugin_query(item.context_action("Play"))["start"], "1")  # restored first
         self.resume(main.recent_mix_id(first))
         self.assertEqual(main.load_mix_by_cache_path(first), SONGS[:6])
         self.assertEqual(main.get_current_mix_cache_path(), first)
@@ -238,7 +238,7 @@ class ResumeTest(RecentMixTestCase):
         self.assertEqual((kodi.player.position, kodi.player.time), (0, 0.0))
         self.assertNotified("Playing")
         self.assertBuiltin("Container.Update(plugin://plugin.audio.incipit/?action=browse_saved_mix")
-        self.assertIn("Play from the start:", kodi.log_text())
+        self.assertIn("Play mix:", kodi.log_text())
         self.tick()
         self.assertEqual((self.entries()[0]["position"], self.entries()[0]["ended"]), (0, ""))
 

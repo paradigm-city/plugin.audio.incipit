@@ -72,9 +72,9 @@ class ListTest(RecentTestCase):
         self.assertEqual(os.path.basename(item.getArt("icon")), "icon-radio.png")
         self.assertEqual(plugin_query(url)["action"], "radio_resume_recent")
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Play from the start", "Information", "Save as favourite station",
+                         ["Resume", "Play", "Information", "Save as favourite station",
                           "Remove from recent stations"])
-        self.assertEqual(plugin_query(item.context_action("Play from the start"))["action"], "radio_restart_recent")
+        self.assertEqual(plugin_query(item.context_action("Play"))["action"], "radio_restart_recent")
         self.assertEqual(plugin_query(item.getProperty("MusicIP.InfoAction"))["action"], "radio_recent_info")
         (entry,) = self.entries()
         self.assertEqual((entry["ended"], entry["current_seconds"], entry["position"]), ("manual_stop", 95, 2))
@@ -317,9 +317,9 @@ class FavouriteTest(RecentTestCase):
         self.assertIn("saved as favourite", kodi.log_text())
         (_url, item, _folder), = self.listed()
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Resume where it left off", "Play from the start", "Information", "Station settings...",
+                         ["Resume", "Play", "Information", "Station settings...",
                           "Rename", "Remove from recent stations"])
-        self.assertEqual(plugin_query(item.context_action("Play from the start"))["action"], "radio_play_favourite")
+        self.assertEqual(plugin_query(item.context_action("Play"))["action"], "radio_play_favourite")
         self.run_plugin(action="radio_save_recent", id=entry["id"])
         self.assertEqual(len(main.load_radio_favourites()), 1)  # once
 
@@ -339,7 +339,7 @@ class FavouriteTest(RecentTestCase):
         self.run_plugin(action="radio_favourites")
         (url, item, _folder), = kodi.directory_items
         self.assertEqual(plugin_query(url)["action"], "radio_play_favourite")
-        resume = plugin_query(item.context_action("Resume where it left off"))
+        resume = plugin_query(item.context_action("Resume"))
         self.assertEqual((resume["action"], resume["id"]), ("radio_resume_recent", self.entries()[0]["id"]))
         self.assertEqual(self.entries()[0]["favourite_id"], favourite_id)
 

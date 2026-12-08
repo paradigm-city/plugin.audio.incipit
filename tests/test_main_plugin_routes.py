@@ -139,7 +139,7 @@ class SavedMixListingTest(KodiTestCase):
         self.assertEqual(broken.getProperty("MusicIP.Inconsistent"), "true")
         self.assertEqual(broken.getLabel2(), "01 Overkill | 18:29 | Inconsistent: 1 missing | Update library before repair")
         labels = [label for label, _action in broken.context_menu]
-        self.assertEqual(labels, ["Play from the start", "Information", "Checks...", "Rename", "Check consistency",
+        self.assertEqual(labels, ["Play", "Information", "Checks...", "Rename", "Check consistency",
                                   "Update library before repair", "Remove from saved mixes"])
 
     def test_repair_offered_once_library_no_longer_lists_missing_file(self):
