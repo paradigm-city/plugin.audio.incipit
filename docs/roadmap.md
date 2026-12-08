@@ -407,26 +407,7 @@ each request waits longer).
 ### Kodi integration
 
 From a conversation, 2026-12-08: the listener asked to check the add-on's keys and context menu entries across
-Kodi and for more ways to fit into Kodi (findings F67, F68). Kodi's context menu offers "Create Incipit mix" and
-"Start Incipit radio" only where `ListItem.DBTYPE` is `song` (`addon.xml`): library songs, in the library and in
-the Now playing playlist when they were queued from the library.
-
-#### I56 · Create mix and Start radio on every song
-
-The two entries are missing on songs that aren't library songs to Kodi: the add-on's own mix tracks (their
-`MusicInfoTag` has no media type; they have their own menu without either entry), the Now playing entries a mix or
-station queued (`play_tracks_as_music_playlist` adds them with such list items), and songs browsed by folder
-outside the library. To do: give the add-on's song items the media type `song` (check in Kodi that this adds no
-unwanted entries of Kodi's own), and widen the condition to any playable audio file
-(`!ListItem.IsFolder` with an audio extension, or `ListItem.FileNameAndPath`), so both entries work on every song
-Kodi shows. To verify in Kodi first: which of these really lack the entries today.
-
-#### I57 · Mix and radio from an album, an artist or a genre
-
-Kodi's context menu on an album, an artist, a genre or a playlist: "Create Incipit mix" and "Start Incipit radio"
-from it. Needs a seed: the song most typical of it by sound (the one nearest the centre of its songs' sound
-prints), or several seeds at once (a station from the album's character rather than one song). The Intent of a
-whole album could come from its songs' descriptions.
+Kodi and for more ways to fit into Kodi (findings F67, F68). I56 and I57 were built the same day (under Done).
 
 #### I58 · An "Incipit" submenu with what fits the selected song
 
@@ -456,6 +437,26 @@ Possibly the station's checks learn from it (what was turned down shapes the nex
   are quick and have no side effects when a skin loads them in the background.
 - **Kodi favourites**: "Add to favourites" of Kodi for a saved mix or a favourite station (a `RunPlugin` or folder
   path), so they can be started from Kodi's Favourites menu or a remote's shortcut. Related: I50.
+
+#### I62 · Enhanced mix editing
+
+From the listener, 2026-12-08: the keys Del, "m" and "l" were meant for quick editing of a mix ("Remove from mix",
+"More like this", "Less like this"), and mix editing as a whole deserves more. Since F67 they act only on a mix's
+songs and pass on to Kodi elsewhere. Ideas to make editing a mix quick and safe wherever its songs are shown:
+
+- **The same keys wherever a mix's song is**: in its listing (as now), in Now playing for a song of the playing mix
+  (Del since F67; "m" and "l": I59), and on the song that plays in the full-screen music screen (I61).
+- **The queue follows every edit** (I2): a removed song leaves Kodi's queue, "More like this" inserts after the
+  selected song, so what plays is always the mix as edited.
+- **Undo the last edit** (a key and a context entry): the mix's history already records each edit; undo puts the
+  removed song back at its place, takes out what "More like this" added.
+- **Move a song** within the mix (Kodi's own "u"/"d" in the playlist, MoveItemUp/MoveItemDown, could move it in the
+  mix too, and a key in the listing).
+- **Feedback**: after a quick edit the focus stays where it was (the listing is redrawn around the selected
+  position), and a short note says what changed ("Removed: ...", "+3 like ...").
+- **Keys of the listener's choice**: the keymap's keys as settings, for keyboards and remotes without Del, "m", "l".
+- **Edits teach the checks**: songs the listener removes count against what the mix is about (as a station's
+  turned-down songs, I60), so a tidy-up or "More like this" doesn't bring them, or their like, back.
 
 ### Screen
 
@@ -591,6 +592,31 @@ From concept_ai_mix_assist.md (*Build decisions*). Placing the labels of value s
 percentiles. Only needed for advanced sliders, which are not built.
 
 ## Done
+
+### I57 · Mix and radio from an album, an artist or a genre
+
+From a conversation, 2026-12-08 (the listener: "create mix" and "start radio" should work on any music element).
+Built the same day on `fix/keyboard-shortcuts` (675bab4). Kodi's context menu offers "Create Incipit mix" and "Start
+Incipit radio" on an album, an artist and a genre of the library (`ListItem.DBTYPE`). The seed is the song most
+typical of it by sound: the sound engine takes the sound prints of its songs (Kodi's `AudioLibrary.GetSongs` with
+`albumid`, `artistid` or `genreid`), and the song nearest their centre (the mean of their normalised vectors) is the
+seed (`python -m soundprint typical`, `soundprint.neighbours.typical`). The mix or station is then that song's, as
+from the song's own context menu; a note says which song it is, and the Mixing or Radio log says how it was chosen
+(how many songs, how many with a sound print, the similarity to their centre). One song needs no sound engine;
+none with a sound print says so.
+
+Not done: several seeds at once (a station from an album's character rather than one song), an Intent for a whole
+album from its songs' descriptions, Kodi's playlists (smart playlists have no id Kodi's filter takes).
+
+### I56 · Create mix and Start radio on every song
+
+From a conversation, 2026-12-08. Built the same day on `fix/keyboard-shortcuts` (675bab4). The two entries were
+offered only where `ListItem.DBTYPE` is `song`: library songs. Now also on the add-on's own songs (a mix's listing,
+and Now playing's entries of a mix or station: their `MusicInfoTag` has the media type `song` and the file as URL,
+`mark_as_song`), on an entry Kodi queued from a mix's listing (`plugin://...play_track`, taken by its song), and on
+any audio file outside the library in the music windows (`!ListItem.IsFolder` with an audio file extension; the seed
+is its path when Kodi gives no URL). To verify in Kodi: that the media type adds no unwanted entries of Kodi's own
+to the add-on's songs.
 
 ### I49 · A favourite doesn't always open with the same song
 

@@ -12,40 +12,6 @@ Last reviewed: 2026-12-08
 
 ## Open
 
-### F67 · The mix keys take Del (and "m") away from Kodi in its music windows
-
-Found on 2026-12-08 when the listener asked to check the keyboard shortcuts ("the Del key should only work as
-'remove from mix' when acting on an actual mix"). The keymap the add-on installs (`MUSICIP_KEYMAP_CONTENT`, in
-`special://profile/keymaps/incipit_mix_editing.xml`) binds Del, "m", "l" and "i" in Kodi's Music window (10502, all
-library and add-on lists) and in the Now playing playlist (`MusicPlaylist`, 10500). A key in a user keymap replaces
-Kodi's own binding for that window, and the handlers (`run_selected_mix_keyboard_action`) only act on a mix track of
-the add-on's own listing (`MusicIP.MixAction.*`); everywhere else they show "No 'Remove from mix' action is
-available for the selected item." and do nothing else:
-
-- **Del in the Now playing playlist** no longer removes the entry: Kodi binds it there to `Delete` (system
-  `keyboard.xml`, `<MusicPlaylist>`). The playlist's entries never carry the add-on's properties
-  (`build_mix_playlist_item` sets none, and `remove_track` refuses outside the add-on's lists,
-  `ensure_remove_allowed_from_addon_container`), so even a song of the playing mix can't be removed with Del there.
-- **"m" in the Music window** no longer opens Kodi's menu (global `<m>Menu</m>`).
-- Del and "l" elsewhere in the Music window: Kodi binds nothing there, but every press shows the warning.
-- "i" is fine: without an add-on information of its own it passes on to Kodi (`Action(Info)`).
-
-What the listener wants: Del removes from the mix in a mix's listing (quick editing), and in the Now playing
-playlist when the selected song belongs to the playing mix; everywhere else Kodi's own key.
-
-Not fixed yet. A fix: each handler that finds nothing of its own does what Kodi would (`Action(Delete)` in the
-playlist, `Action(Menu)` for "m", nothing and no warning otherwise); in the playlist, Del on a song of the playing
-mix removes it from the mix and lets Kodi remove the entry. Related: roadmap I2 (edits of a playing mix update
-Kodi's queue), I56 to I61.
-
-### F68 · The keymap names two windows Kodi doesn't know
-
-Found on 2026-12-08 in kodi.log: at every start Kodi logs "Window Translator: Can't find window MyMusicNav" and
-"... MusicFiles" (twice each, for `special://masterprofile` and `special://profile`). Both are names of older Kodi
-versions; their sections in the keymap are ignored. The other two sections (`window10502`, `MusicPlaylist`) cover
-the same windows, so nothing is lost but the log noise. Not fixed yet: drop the two sections (the shipped copy
-`resources/keymaps/incipit_mix_editing.xml` too).
-
 ### F17 · A Radio test failed once
 
 `test_radio_mode.StartFromAnySongTest.test_new_station_is_not_mistaken_for_other_playback` failed once on 2026-10-15 during a full test run (`stop_reason` was `''` instead of `external_playback`) and passed in the next 10 runs, alone and in the full suite. It failed once more later the same day (1 of about 20 full runs). On 2026-10-17 another Radio test, `test_radio_mode.TuningTest.test_no_redraw_while_kodi_is_loading_a_list`, failed once in a full run (no redraw where one was expected) and passed alone, in its module and in the next two full runs; likely the same cause. On 2026-10-19 the first test failed once more (1 of 2 full runs after a merge), again with `stop_reason` `''`. On 2026-10-21 two more Radio tests failed once each in full runs, `test_radio_mode.TuningTest.test_no_redraw_while_kodi_is_loading_a_list` (on `main`) and `test_radio_mode.TuningTest.test_the_radio_screen_follows_the_snippets`; both passed alone and in the next runs. On 2026-10-22 `test_no_redraw_while_kodi_is_loading_a_list` failed once more (no redraw, 0 builtins instead of 1) and passed in the next full run. On 2026-10-24 one test failed in a full run after a prompt-only change (`mixassist/checks.py`); the output wasn't kept, so which test is unknown, and the next three full runs passed. Later on 2026-10-24, `test_no_redraw_while_kodi_is_loading_a_list` failed once more in a full run after the listening-perspective change and passed in the next full run. On 2026-10-28 one test failed in a full run after the sound engine's decoding fix (`soundprint/audio.py`, which no Radio test touches); the output wasn't kept, and the next two full runs passed. On 2026-10-29 `test_no_redraw_while_kodi_is_loading_a_list` failed once more (0 builtins instead of 1) in a full run that took 93 s instead of the usual 40 to 60 s, with the fake MusicIP server already replaced by an in-process stand-in (tests/fake_source.py), and passed in the next four full runs; so the server is not the cause. On 2026-10-30 it failed once more (0 builtins instead of 1) in a full run on `feature/mix-mode` (the first screen and Mix mode; no Radio code changed) and passed alone and in the next full runs. After the merge into `main` the same day, `test_radio_mode.StartFromAnySongTest.test_new_station_is_not_mistaken_for_other_playback` failed in 2 of 4 full runs (`stop_reason` not `external_playback`) and passed 5 times alone; the merged change touches no Radio code and no clock. On `feature/radio-batch-size` (same day), `test_no_redraw_while_kodi_is_loading_a_list` and `test_the_radio_screen_follows_the_snippets` failed together in 1 of 5 full runs. On `fix/favourite-keeps-intent` (same day), Radio tests failed in 2 of 4 full runs: once `test_the_radio_screen_follows_the_snippets`, once `test_new_station_is_not_mistaken_for_other_playback` together with `test_no_redraw_while_kodi_is_loading_a_list`. On 2026-11-12, on `fix/years-without-numpy` (no Radio code changed), one test failed in 1 of 3 full runs; the output wasn't kept. The flaky failures are getting more frequent and all sit in the Radio tests. The test uses the fake clock, so the cause is probably state left behind by another test (a background thread or the fake MusicIP server) rather than real time. On 2026-11-20, on `feature/station-settings-at-once`, `test_the_radio_screen_follows_the_snippets` and `test_no_redraw_while_kodi_is_loading_a_list` failed in 4 of about 25 runs of `test_radio_mode` (both are scanning tests; the change touches only a playing station), against 0 of 20 runs on `main`. **Probable cause, found then:** the scanning snippets are drawn with `random.choice` from the library with replacement (`main.build_discovery_queue_from_library`), so the next snippet can be the same song as the playing one; with the tests' 40 songs that is 1 in 40 per skip. The screen is then rightly not redrawn (`service.run_radio_tick` redraws when the snippet's song changes), and both tests fail exactly as seen: forcing the first two snippets to be the same song reproduces `[]` instead of `['Container.Refresh']` every time. Not fixed yet: either the tests make their snippets distinct, or scanning never plays the same song twice in a row (which a listener would notice too). Whether `test_new_station_is_not_mistaken_for_other_playback` has a random cause as well is not known.
@@ -81,6 +47,49 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F67 · The mix keys take Del (and "m") away from Kodi in its music windows
+
+Found on 2026-12-08 when the listener asked to check the keyboard shortcuts ("the Del key should only work as
+'remove from mix' when acting on an actual mix"). The keymap the add-on installs (`MUSICIP_KEYMAP_CONTENT`, in
+`special://profile/keymaps/incipit_mix_editing.xml`) binds Del, "m", "l" and "i" in Kodi's Music window (10502, all
+library and add-on lists) and in the Now playing playlist (`MusicPlaylist`, 10500). A key in a user keymap replaces
+Kodi's own binding for that window, and the handlers (`run_selected_mix_keyboard_action`) only act on a mix track of
+the add-on's own listing (`MusicIP.MixAction.*`); everywhere else they show "No 'Remove from mix' action is
+available for the selected item." and do nothing else:
+
+- **Del in the Now playing playlist** no longer removes the entry: Kodi binds it there to `Delete` (system
+  `keyboard.xml`, `<MusicPlaylist>`). The playlist's entries never carry the add-on's properties
+  (`build_mix_playlist_item` sets none, and `remove_track` refuses outside the add-on's lists,
+  `ensure_remove_allowed_from_addon_container`), so even a song of the playing mix can't be removed with Del there.
+- **"m" in the Music window** no longer opens Kodi's menu (global `<m>Menu</m>`).
+- Del and "l" elsewhere in the Music window: Kodi binds nothing there, but every press shows the warning.
+- "i" is fine: without an add-on information of its own it passes on to Kodi (`Action(Info)`).
+
+What the listener wants: Del removes from the mix in a mix's listing (quick editing), and in the Now playing
+playlist when the selected song belongs to the playing mix; everywhere else Kodi's own key.
+
+Fixed in 675bab4 (2026-12-08): a key that finds nothing of the add-on's own does what Kodi's keymap has it do in the
+window (`MIX_KEYS`: `Action(Delete)` in the playlist, `Action(Menu)` for "m" in both windows; Del elsewhere in the
+Music window and "l" do nothing), without a warning, and the Mixing log says so. In the Now playing playlist, Del
+on a song of the playing mix (`playing_mix_cache_path`; an entry Kodi queued from a mix's listing counts by its
+song) removes it from the mix, with its history, and runs Kodi's `Delete`, so the entry goes too (Kodi keeps the
+entry that plays: that song plays to its end). "m" and "l" in the playlist stay Kodi's (roadmap I59, I62).
+
+**Test:** `test_main_plugin_routes.KeyboardShortcutTest`, `test_main_plugin_routes.PlaylistDeleteTest`
+
+### F68 · The keymap names two windows Kodi doesn't know
+
+Found on 2026-12-08 in kodi.log: at every start Kodi logs "Window Translator: Can't find window MyMusicNav" and
+"... MusicFiles" (twice each, for `special://masterprofile` and `special://profile`). Both are names of older Kodi
+versions; their sections in the keymap are ignored. The other two sections (`window10502`, `MusicPlaylist`) cover
+the same windows, so nothing is lost but the log noise.
+
+Fixed in 675bab4 (2026-12-08): both sections are gone from the keymap (`MUSICIP_KEYMAP_CONTENT` in main.py and
+service.py, and the shipped `resources/keymaps/incipit_mix_editing.xml`); the add-on installs the new keymap at its
+next call, as it does whenever the keymap changes.
+
+**Test:** `test_main_plugin_routes.KeyboardShortcutTest.test_the_keymap_names_only_windows_kodi_knows`
 
 ### F62 · A station plays its picked song again in other editions
 

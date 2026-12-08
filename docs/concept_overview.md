@@ -48,7 +48,25 @@ The listener decides whether to keep it: **Save mix**, in the context menu of "C
 
 A new mix replaces the current mix. The replaced mix is deleted if it was not saved; a saved one stays under Saved mixes. Each new mix has a file of its own (`mix_<seed and size>_<time>.m3u`), so a new mix from the same song never replaces a saved one. `current_mix.json` in the profile folder names the current mix's file; the sidecar of a mix that is not saved yet has `"unsaved": true`. Mixes from older versions have no such key and are saved mixes.
 
-Opening a library song's mix from the context menu shows the current mix if it was made from that song (and size), else it makes a new current mix.
+Opening a song's mix from the context menu shows the current mix if it was made from that song (and size), else it makes a new current mix.
+
+## Kodi's context menu and keys
+
+**Create Incipit mix** and **Start Incipit radio** are in Kodi's context menu (`addon.xml`, `context_mix.py`, `context_radio.py`):
+
+- **On any song** Kodi shows (since 2026-12-08, roadmap I56): the library's songs, the songs of a mix's listing and the Now playing entries of a mix or station (the add-on gives them the media type `song`), an entry Kodi queued from a mix's listing (taken by its song), and audio files outside the library in the music windows (by their extension; the seed is the file).
+- **On an album, an artist or a genre** of the library (roadmap I57): the seed is its song most typical by sound, the one nearest the centre of its songs' sound prints (`python -m soundprint typical`). The mix or station is that song's, as from its own context menu; a note names the song, and the Mixing or Radio log says how it was chosen. A single song needs no sound engine; when none of the songs has a sound print, a note says so.
+
+The add-on installs a keymap (`special://profile/keymaps/incipit_mix_editing.xml`) for Kodi's Music window and its Now playing playlist. The keys are for quick editing of a mix:
+
+| Key | On a song of a mix's listing | In Now playing | Elsewhere |
+|---|---|---|---|
+| Del | Remove from mix | a song of the playing mix: removed from the mix, and Kodi removes the entry; any other entry: Kodi removes it | nothing (Kodi binds nothing) |
+| m | More like this | Kodi's menu | Kodi's menu |
+| l | Less like this | nothing | nothing |
+| i, Info | the information of the add-on's entry (a mix, a station), else Kodi's | the same | the same |
+
+A key that finds nothing of the add-on's does what Kodi's own keymap has it do in that window, without a note (findings F67; until 2026-12-08 every such press showed a warning and Kodi's Del and "m" were lost). Ideas for more: roadmap I58 to I62.
 
 ## Important current baseline
 
