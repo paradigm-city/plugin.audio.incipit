@@ -8,9 +8,43 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-08
 
 ## Open
+
+### F67 · The mix keys take Del (and "m") away from Kodi in its music windows
+
+Found on 2026-12-08 when the listener asked to check the keyboard shortcuts ("the Del key should only work as
+'remove from mix' when acting on an actual mix"). The keymap the add-on installs (`MUSICIP_KEYMAP_CONTENT`, in
+`special://profile/keymaps/incipit_mix_editing.xml`) binds Del, "m", "l" and "i" in Kodi's Music window (10502, all
+library and add-on lists) and in the Now playing playlist (`MusicPlaylist`, 10500). A key in a user keymap replaces
+Kodi's own binding for that window, and the handlers (`run_selected_mix_keyboard_action`) only act on a mix track of
+the add-on's own listing (`MusicIP.MixAction.*`); everywhere else they show "No 'Remove from mix' action is
+available for the selected item." and do nothing else:
+
+- **Del in the Now playing playlist** no longer removes the entry: Kodi binds it there to `Delete` (system
+  `keyboard.xml`, `<MusicPlaylist>`). The playlist's entries never carry the add-on's properties
+  (`build_mix_playlist_item` sets none, and `remove_track` refuses outside the add-on's lists,
+  `ensure_remove_allowed_from_addon_container`), so even a song of the playing mix can't be removed with Del there.
+- **"m" in the Music window** no longer opens Kodi's menu (global `<m>Menu</m>`).
+- Del and "l" elsewhere in the Music window: Kodi binds nothing there, but every press shows the warning.
+- "i" is fine: without an add-on information of its own it passes on to Kodi (`Action(Info)`).
+
+What the listener wants: Del removes from the mix in a mix's listing (quick editing), and in the Now playing
+playlist when the selected song belongs to the playing mix; everywhere else Kodi's own key.
+
+Not fixed yet. A fix: each handler that finds nothing of its own does what Kodi would (`Action(Delete)` in the
+playlist, `Action(Menu)` for "m", nothing and no warning otherwise); in the playlist, Del on a song of the playing
+mix removes it from the mix and lets Kodi remove the entry. Related: roadmap I2 (edits of a playing mix update
+Kodi's queue), I56 to I61.
+
+### F68 · The keymap names two windows Kodi doesn't know
+
+Found on 2026-12-08 in kodi.log: at every start Kodi logs "Window Translator: Can't find window MyMusicNav" and
+"... MusicFiles" (twice each, for `special://masterprofile` and `special://profile`). Both are names of older Kodi
+versions; their sections in the keymap are ignored. The other two sections (`window10502`, `MusicPlaylist`) cover
+the same windows, so nothing is lost but the log noise. Not fixed yet: drop the two sections (the shipped copy
+`resources/keymaps/incipit_mix_editing.xml` too).
 
 ### F17 · A Radio test failed once
 

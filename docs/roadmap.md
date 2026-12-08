@@ -404,6 +404,59 @@ in one property space. Smaller related tweaks: the name note in the message inst
 describing with and without a name share a cached prompt; larger rating batches (fewer fixed costs per album, but
 each request waits longer).
 
+### Kodi integration
+
+From a conversation, 2026-12-08: the listener asked to check the add-on's keys and context menu entries across
+Kodi and for more ways to fit into Kodi (findings F67, F68). Kodi's context menu offers "Create Incipit mix" and
+"Start Incipit radio" only where `ListItem.DBTYPE` is `song` (`addon.xml`): library songs, in the library and in
+the Now playing playlist when they were queued from the library.
+
+#### I56 · Create mix and Start radio on every song
+
+The two entries are missing on songs that aren't library songs to Kodi: the add-on's own mix tracks (their
+`MusicInfoTag` has no media type; they have their own menu without either entry), the Now playing entries a mix or
+station queued (`play_tracks_as_music_playlist` adds them with such list items), and songs browsed by folder
+outside the library. To do: give the add-on's song items the media type `song` (check in Kodi that this adds no
+unwanted entries of Kodi's own), and widen the condition to any playable audio file
+(`!ListItem.IsFolder` with an audio extension, or `ListItem.FileNameAndPath`), so both entries work on every song
+Kodi shows. To verify in Kodi first: which of these really lack the entries today.
+
+#### I57 · Mix and radio from an album, an artist or a genre
+
+Kodi's context menu on an album, an artist, a genre or a playlist: "Create Incipit mix" and "Start Incipit radio"
+from it. Needs a seed: the song most typical of it by sound (the one nearest the centre of its songs' sound
+prints), or several seeds at once (a station from the album's character rather than one song). The Intent of a
+whole album could come from its songs' descriptions.
+
+#### I58 · An "Incipit" submenu with what fits the selected song
+
+Kodi's context menu can nest entries (`kodi.context.item`, a `<menu>` with a label). One "Incipit" entry holding
+what applies: Create mix, Start radio, and for a song of the playing mix Remove from mix, More like this, Less like
+this; for a song of the playing station Turn down (I60). Keeps Kodi's menu short as entries are added.
+
+#### I59 · Mix keys in the Now playing playlist
+
+With F67 fixed, Del there removes a song of the playing mix from the mix too. "m" and "l" could do More like this
+and Less like this there for a song of the playing mix (the songs inserted after it, as I2 describes), and pass on
+to Kodi otherwise. Needs I2, so the playlist shows what the mix now holds.
+
+#### I60 · Del on a station's song turns it down
+
+In the Now playing playlist while a station plays, Del (Kodi's own: the entry goes) could also tell the station:
+the song counts as turned down (`rejected`), so no refill brings it back, and the station's history says so.
+Possibly the station's checks learn from it (what was turned down shapes the next refill's judgement).
+
+#### I61 · Keys and widgets while music plays
+
+- **Keys in the full-screen music screen** (`Visualisation`, `MusicOSD`): on the song that plays, "Remove from mix"
+  (and skip), "More like this", for a station "Turn down and skip", "Create mix from this song". Keys free there in
+  Kodi's own keymap must be chosen ("m", "l" and "i" are taken: OSD, LockPreset, Info).
+- **Home-screen widgets**: Recent mixes, Recent stations and Favourite stations as plugin paths a skin can show as
+  widgets (Arctic Fuse, Estuary), so a click on the home screen resumes or starts one. Check that these listings
+  are quick and have no side effects when a skin loads them in the background.
+- **Kodi favourites**: "Add to favourites" of Kodi for a saved mix or a favourite station (a `RunPlugin` or folder
+  path), so they can be started from Kodi's Favourites menu or a remote's shortcut. Related: I50.
+
 ### Screen
 
 #### I36 · A screen during playback: what plays, and music to discover
