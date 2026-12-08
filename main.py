@@ -4782,7 +4782,7 @@ PLAYING_ICON = "playing-red"  # the first screen's entry for what plays: Current
 # (The listener's wish, 2026-12-07: "as much consistency as possible for all radio station and mix type items".)
 # Every station (Current station, Favourite stations, Recent stations) and every mix (Current mix, Playing mix,
 # Saved mixes, Recent mixes) offers the same entries in the same order, each where it applies:
-#   Resume where it left off · Play from the start · Open the mix · Information · Save mix / Save as favourite
+#   Resume · Play · Open the mix · Information · Save mix / Save as favourite
 #   station · Checks... / Station settings... · Rename · Check consistency (and a mix's repair) · Scan again ·
 #   Stop radio · Remove from <the list>
 # What plays is neither resumed nor started again; only what plays has Scan again and Stop radio; "Remove from
@@ -4796,10 +4796,10 @@ def station_context_menu(playing: bool = False, favourite: dict | None = None, r
     recent_id = str((recent or {}).get("id") or "")
     menu = []
     if not playing and recent_id:
-        menu.append(("Resume where it left off", run_plugin_url(action="radio_resume_recent", id=recent_id,
+        menu.append(("Resume", run_plugin_url(action="radio_resume_recent", id=recent_id,
                                                                 nonce=new_nonce())))
     if not playing and (favourite_id or recent_id):
-        menu.append(("Play from the start",
+        menu.append(("Play",
                      run_plugin_url(action="radio_play_favourite", id=favourite_id, nonce=new_nonce()) if favourite_id
                      else run_plugin_url(action="radio_restart_recent", id=recent_id, nonce=new_nonce())))
     if info:
@@ -4832,10 +4832,10 @@ def mix_context_menu(cache_path: str, playing: bool = False, recent: dict | None
     recent_id = str((recent or {}).get("id") or "")
     menu = []
     if not playing and recent_id:
-        menu.append(("Resume where it left off", run_plugin_url(action="mix_resume_recent", id=recent_id,
+        menu.append(("Resume", run_plugin_url(action="mix_resume_recent", id=recent_id,
                                                                 nonce=new_nonce())))
     if not playing and (exists or recent_id):
-        menu.append(("Play from the start",
+        menu.append(("Play",
                      run_plugin_url(action="mix_play", cache_path=cache_path, nonce=new_nonce()) if exists
                      else run_plugin_url(action="mix_resume_recent", id=recent_id, start="1", nonce=new_nonce())))
     if open_mix and exists:
@@ -9419,7 +9419,7 @@ def restore_recent_mix(cache_path: str, snapshot: dict) -> list[str]:
 
 def resume_recent_mix(entry_id: str, from_start: bool = False) -> None:
     """Pick up a recent mix where it left off: the mix as it is now (restored first when its files are gone) from
-    the song it was playing, at the point it had reached. from_start: from its first song ("Play from the start" of
+    the song it was playing, at the point it had reached. from_start: from its first song ("Play" of
     a mix whose files are gone: it is restored all the same)."""
     folder = recent_mixes_folder()
     entry = recent_store.find(folder, entry_id)
@@ -9480,7 +9480,7 @@ def resume_recent_mix(entry_id: str, from_start: bool = False) -> None:
 
 
 def play_mix_from_start(cache_path: str) -> None:
-    """ "Play from the start" of a mix (saved, current or recent): the whole mix from its first song, then its
+    """ "Play" of a mix (saved, current or recent): the whole mix from its first song, then its
     listing, as after a new mix. The playing mix isn't started again."""
     if not cache_path or not xbmcvfs.exists(cache_path):
         notify("This mix no longer exists.", xbmcgui.NOTIFICATION_WARNING)
@@ -9501,16 +9501,16 @@ def play_mix_from_start(cache_path: str) -> None:
                                             reason_context="play_mix")
     except Exception as exc:
         notify(f"The mix could not be played: {exc}", xbmcgui.NOTIFICATION_ERROR)
-        log_mixing(f"Play from the start: {os.path.basename(cache_path)!r} failed: {exc}", xbmc.LOGERROR)
+        log_mixing(f"Play mix: {os.path.basename(cache_path)!r} failed: {exc}", xbmc.LOGERROR)
         return
-    log_mixing(f"Play from the start: {name!r} ({os.path.basename(cache_path)}), {len(tracks)} song(s), from "
+    log_mixing(f"Play mix: {name!r} ({os.path.basename(cache_path)}), {len(tracks)} song(s), from "
                f"{mix_track_label_from_meta(load_json_file(mix_meta_path_from_cache_path(cache_path)), tracks[0])!r}; "
                f"the service keeps it among the recent mixes as it plays.", xbmc.LOGINFO)
     notify(plain(f"Playing {name}."))
     try:
         xbmc.executebuiltin(f"Container.Update({build_saved_browse_url(cache_path)},replace)")
     except Exception as exc:
-        log_mixing(f"Play from the start: could not show the mix: {exc}", xbmc.LOGWARNING)
+        log_mixing(f"Play mix: could not show the mix: {exc}", xbmc.LOGWARNING)
 
 
 def take_mix_resume_point() -> dict:
