@@ -90,6 +90,8 @@ class InfoTagMusic:
     def getAlbumArtist(self): return self.values.get("albumartist", "")
     def setMediaType(self, value): self.values["mediatype"] = value
     def getMediaType(self): return self.values.get("mediatype", "")
+    def setDbId(self, dbid, dbtype=""): self.values["dbid"] = dbid
+    def getDbId(self): return self.values.get("dbid", -1)
     def getComment(self): return self.values["comment"]
 
 
@@ -162,6 +164,10 @@ class FakeLibrary:
         return str(value if value is not None else "")
 
     def matches(self, song, rule):
+        for key in ("albumid", "artistid", "genreid"):  # Kodi's filters by id: an album's, an artist's, a genre's
+            if key in rule:
+                value = song.get(key)
+                return value == rule[key] or (isinstance(value, list) and rule[key] in value)
         if "and" in rule:
             return all(self.matches(song, sub) for sub in rule["and"])
         if "or" in rule:

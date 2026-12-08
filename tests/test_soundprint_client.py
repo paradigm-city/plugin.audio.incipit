@@ -159,6 +159,31 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(caught.exception.kind, kind)
             self.assertIn(text, str(caught.exception))
 
+    def test_typical_gets_the_songs_in_a_file_removed_afterwards(self):
+        seen = {}
+
+        def run(cmd, **kwargs):
+            with open(cmd[-1], encoding="utf-8") as handle:
+                seen.update(cmd=cmd, file=cmd[-1], paths=handle.read().splitlines(), kwargs=kwargs)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"seed": NEAR[1], "similarity": 0.95,
+                                                                   "analysed": 2, "listed": 3, "seconds": 0.2}), "")
+
+        found = client.typical(self.data, "U", [SEED, "", *NEAR], runner=run)
+        self.assertEqual(found["seed"], NEAR[1])
+        self.assertEqual(seen["cmd"][-2], "typical")
+        self.assertEqual(seen["paths"], [SEED, *NEAR])
+        self.assertFalse(os.path.exists(seen["file"]))
+        self.assertEqual(seen["kwargs"]["timeout"], client.NEIGHBOURS_TIMEOUT)
+
+    def test_typical_without_any_sound_print(self):
+        run = FakeRun(json.dumps({"seed": "", "similarity": 0.0, "analysed": 0, "listed": 2}))
+        with self.assertRaises(client.SoundprintError) as caught:
+            client.typical(self.data, "U", NEAR, runner=run)
+        self.assertEqual(caught.exception.kind, client.NOT_ANALYSED)
+        with self.assertRaises(client.SoundprintError) as caught:
+            client.typical(tempfile.mkdtemp(), "U", NEAR, runner=run)
+        self.assertEqual(caught.exception.kind, client.NOT_SET_UP)
+
     def test_nothing_is_run_before_the_set_up(self):
         run = FakeRun(json.dumps(answer(NEAR)))
         with self.assertRaises(client.SoundprintError) as caught:

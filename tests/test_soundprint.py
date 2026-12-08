@@ -749,6 +749,55 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual([(song["path"], song["rank"]) for song in answer["songs"]], [("n2.mp3", 2), ("n4.mp3", 4)])
         self.assertEqual((answer["left_out"]["listed"], answer["reach"]), (2, 2))
 
+    def test_typical_answers_with_the_song_nearest_the_centre_of_the_listed_songs(self):
+        userdata, folder = tempfile.mkdtemp(), tempfile.mkdtemp()
+        stored = store.Store(folder)
+        for name, vector in (("a.mp3", unit(1, 0)), ("b.mp3", unit(1, 1)), ("c.mp3", unit(0, 1)),
+                             ("other.mp3", unit(0, 0, 1))):
+            stored.put(name, 1, 1.0, "v", 1.0, vector)
+        stored.commit()
+        stored.close()
+        listed = os.path.join(folder, "album.txt")
+        with open(listed, "w", encoding="utf-8") as handle:
+            handle.write("a.mp3\nb.mp3\nc.mp3\nmissing.mp3\n")
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = cli.main(["--userdata", userdata, "--data", folder, "typical", listed])
+        answer = json.loads(out.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual((answer["seed"], answer["analysed"], answer["listed"]), ("b.mp3", 3, 4))
+        self.assertGreater(answer["similarity"], 0.99)
+
+
+class TypicalTest(unittest.TestCase):
+    """The song most typical of a set of songs by sound (an album's, an artist's, a genre's; roadmap I57)."""
+
+    def setUp(self):
+        self.store = store.Store(tempfile.mkdtemp())
+        for name, vector in (("a", unit(1, 0)), ("b", unit(1, 0.9)), ("c", unit(0.2, 1)), ("d", unit(1, 0.1)),
+                             ("far", unit(0, 0, 1))):
+            self.store.put(name, 1, 1.0, "v", 1.0, vector)
+        self.store.commit()
+
+    def tearDown(self):
+        self.store.close()
+
+    def test_the_song_nearest_the_centre(self):
+        path, similarity, analysed = neighbours.typical(self.store, ["a", "b", "c", "d"])
+        self.assertEqual((path, analysed), ("b", 4))  # a and d pull the centre towards them, c away: b sits between
+        self.assertLessEqual(similarity, 1.0)
+
+    def test_songs_without_a_sound_print_and_repeats_dont_count(self):
+        self.assertEqual(neighbours.typical(self.store, ["a", "a", "nowhere", "far"])[2], 2)
+
+    def test_none_with_a_sound_print(self):
+        self.assertEqual(neighbours.typical(self.store, ["nowhere"]), ("", 0.0, 0))
+
+    def test_another_spelling_of_a_path_counts(self):
+        self.store.put("D:\\Music\\x.mp3", 1, 1.0, "v", 1.0, unit(1, 0))
+        self.store.commit()
+        with unittest.mock.patch.object(neighbours, "CASE_BLIND", True):
+            self.assertEqual(neighbours.typical(self.store, ["d:/music/x.mp3"])[0], "d:/music/x.mp3")
+
 
 class RunningTest(unittest.TestCase):
     def setUp(self):
