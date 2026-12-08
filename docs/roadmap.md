@@ -548,14 +548,17 @@ mixes*, and findings F66 for what differed.
 
 - One builder each: `station_context_menu` (Current station, Favourite stations, Recent stations) and
   `mix_context_menu` (Current mix, Playing mix, Saved mixes, Recent mixes); the same order everywhere.
-- New entries where they were missing: Play from the start for every mix (`mix_play`; a recent mix whose files are
+- New entries where they were missing: Play for every mix (`mix_play`; a recent mix whose files are
   gone: `mix_resume_recent` with `start=1`), Rename for saved mixes (`mix_rename`, also still in Checks...),
-  Resume where it left off for favourites and saved mixes with a recent session, Information and Save as favourite
+  Resume for favourites and saved mixes with a recent session, Information and Save as favourite
   station for a recent station that doesn't play (`radio_recent_info`, `radio_save_recent`).
 - A playing favourite or saved mix shows the playing icon; a click on a playing favourite opens its information
   instead of starting it afresh.
 
 Not changed: a click on a favourite plays it, on a saved mix opens its listing (a mix is a folder of songs).
+
+On 2026-12-08 the listener shortened two entries: "Resume where it left off" is **Resume**, "Play from the
+start" is **Play** (stations and mixes alike).
 
 ### I54 · Recent mixes, resumed where they left off
 
