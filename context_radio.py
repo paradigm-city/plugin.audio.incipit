@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Kodi context menu entry for starting Incipit radio from a library song."""
+"""Kodi context menu entry for starting Incipit radio from a song (any song Kodi shows; roadmap I56), or from an
+album, an artist or a genre (from the song most typical of it by sound; roadmap I57)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,8 @@ from urllib.parse import urlencode
 import xbmc
 import xbmcgui
 
-from context_mix import ADDON_ID, MusicIPContextError, get_context_seed_song, log, notify
+from context_mix import (ADDON_ID, MusicIPContextError, build_collection_url, get_context_collection,
+                         get_context_seed_song, log, notify)
 
 
 def build_radio_url(seed: str) -> str:
@@ -26,6 +28,11 @@ def start_radio(seed: str) -> None:
 
 def main() -> None:
     try:
+        kind, dbid, name = get_context_collection()
+        if kind:
+            url = build_collection_url("radio_start_collection", kind, dbid, name)
+            xbmc.executebuiltin(f"RunPlugin({url})")
+            return
         start_radio(get_context_seed_song())
     except MusicIPContextError as exc:
         notify(str(exc), xbmcgui.NOTIFICATION_ERROR)

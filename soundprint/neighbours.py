@@ -213,3 +213,27 @@ def nearest(store: Store, seed: str, count: int, model_folder: str = "", snippet
         if len(mix) >= count:
             break
     return mix, source, left_out
+
+
+
+def typical(store: Store, paths: Iterable[str]) -> Tuple[str, float, int]:
+    """The song most typical of paths by sound (an album's, an artist's, a genre's songs; roadmap I57): the one
+    nearest the centre of their sound prints (the mean of their normalised vectors), with its similarity to that
+    centre and how many of the paths have a sound print. ("", 0.0, 0) when none has. A path is found as the search
+    finds a seed's songs, by its file (file_key), so another spelling of it counts too; each file once."""
+    stored, matrix = store.matrix()
+    where = {file_key(path): index for index, path in enumerate(stored)}
+    chosen, rows = [], []
+    for path in paths:
+        index = where.get(file_key(path))
+        if index is not None and index not in rows:
+            chosen.append(path)
+            rows.append(index)
+    if not rows:
+        return "", 0.0, 0
+    vectors = np.asarray(matrix[rows], dtype=np.float32)
+    centre = vectors.mean(axis=0)
+    centre /= max(float(np.linalg.norm(centre)), 1e-9)
+    similarity = vectors @ centre
+    best = int(np.argmax(similarity))
+    return chosen[best], float(similarity[best]), len(rows)

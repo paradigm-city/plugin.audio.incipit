@@ -135,6 +135,34 @@ def neighbours(data: str, userdata: str, seed: str, count: int, window: int = 0,
     return answer
 
 
+def typical(data: str, userdata: str, paths: Iterable[str], runner: Callable = subprocess.run) -> dict:
+    """The tool's answer (see soundprint.__main__.typical): {"seed": the song most typical of paths by sound,
+    "similarity", "analysed": how many of them have a sound print, "listed", "seconds"}. The paths go in a file.
+    Raises SoundprintError when none of them has a sound print."""
+    reason = not_ready(data)
+    if reason:
+        raise SoundprintError(NOT_SET_UP, reason)
+    listed = [path for path in paths if path]
+    handle, list_file = tempfile.mkstemp(prefix="typical-", suffix=".txt", dir=data)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write("\n".join(listed) + "\n")
+        completed = run(command(environment_python(data), data, userdata, "typical", list_file), NEIGHBOURS_TIMEOUT,
+                        runner, priority=NORMAL_PRIORITY_CLASS)
+    finally:
+        try:
+            os.remove(list_file)
+        except OSError:
+            pass
+    try:
+        answer = json.loads(completed.stdout)
+    except ValueError:
+        raise SoundprintError(FAILED, f"The sound engine failed: {last_line(completed.stderr) or 'no answer'}")
+    if not answer.get("seed"):
+        raise SoundprintError(NOT_ANALYSED, f"The sound engine has no sound print of any of these {len(listed)} songs.")
+    return answer
+
+
 def start_analysis(data: str, userdata: str, popen: Callable = subprocess.Popen, kodi_pid: int = 0) -> dict:
     """Start an analysis of the library's new and changed songs, detached; {"started": False, ...} when one is
     running already. With kodi_pid (Kodi's process: the add-on runs inside it), the analysis stops once Kodi has

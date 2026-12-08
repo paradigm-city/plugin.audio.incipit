@@ -95,19 +95,6 @@ class MusicIPError(Exception):
 MUSICIP_KEYMAP_FILENAME = "incipit_mix_editing.xml"
 MUSICIP_KEYMAP_CONTENT = r"""<?xml version="1.0" encoding="UTF-8"?>
 <keymap>
-  <MyMusicNav>
-    <keyboard>
-      <delete>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_remove_from_mix)</delete>
-      <del>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_remove_from_mix)</del>
-      <m>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_more_like_this)</m>
-      <l>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_less_like_this)</l>
-      <i>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_info)</i>
-    </keyboard>
-    <remote>
-      <info>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_info)</info>
-    </remote>
-  </MyMusicNav>
-
   <window10502>
     <keyboard>
       <delete>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_remove_from_mix)</delete>
@@ -133,19 +120,6 @@ MUSICIP_KEYMAP_CONTENT = r"""<?xml version="1.0" encoding="UTF-8"?>
       <info>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_info)</info>
     </remote>
   </MusicPlaylist>
-
-  <MusicFiles>
-    <keyboard>
-      <delete>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_remove_from_mix)</delete>
-      <del>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_remove_from_mix)</del>
-      <m>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_more_like_this)</m>
-      <l>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_less_like_this)</l>
-      <i>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_info)</i>
-    </keyboard>
-    <remote>
-      <info>RunPlugin(plugin://__ADDON_ID__/?action=keyboard_info)</info>
-    </remote>
-  </MusicFiles>
 </keymap>
 """.replace("__ADDON_ID__", ADDON_ID)
 
@@ -4322,6 +4296,16 @@ def apply_music_path(list_item: xbmcgui.ListItem, path: str) -> None:
         music_tag.setURL(path)
     except Exception:
         pass
+    mark_as_song(list_item)
+
+
+def mark_as_song(list_item: xbmcgui.ListItem) -> None:
+    """A song to Kodi (ListItem.DBTYPE "song"), as a library song is: Kodi's context menu then offers "Create Incipit
+    mix" and "Start Incipit radio" on it too, in the add-on's lists and in Now playing (roadmap I56)."""
+    try:
+        list_item.getMusicInfoTag().setMediaType("song")
+    except Exception:
+        pass
 
 
 def apply_music_artwork(
@@ -4411,25 +4395,96 @@ def run_selected_info_action() -> None:
     router(dict(parse_qsl(url.split("?", 1)[1] if "?" in url else "")))
 
 
-def run_selected_mix_keyboard_action(property_name: str, action_label: str) -> None:
+# --- The mix keys (Del, "m", "l"; the keymap in MUSICIP_KEYMAP_CONTENT) are for quick editing of a mix: on a song of a
+# mix's listing they do "Remove from mix", "More like this", "Less like this"; Del also on a song of the playing mix in
+# Kodi's Now playing playlist (removed from the mix, and Kodi removes the entry). Everywhere else a key does what
+# Kodi's own keymap has it do in that window (findings F67): Del removes a playlist entry, "m" opens Kodi's menu.
+# A key in a user keymap replaces Kodi's binding for its window, so the handler has to pass it on.
+
+MIX_KEYS = {  # the item's property with the add-on's action -> (its name, Kodi's action for the key: window -> action)
+    "MusicIP.MixAction.Remove": ("Remove from mix", {"musicplaylist": "Delete"}),  # Kodi binds Del nowhere else here
+    "MusicIP.MixAction.MoreLikeThis": ("More like this", {"musicplaylist": "Menu", "music": "Menu"}),  # global "m"
+    "MusicIP.MixAction.LessLikeThis": ("Less like this", {}),  # "l": nothing in Kodi's music windows
+}
+
+
+def active_music_window() -> str:
+    """ "musicplaylist" (Now playing), "music" (the library and the add-on's lists) or ""."""
+    for window in ("musicplaylist", "music"):
+        try:
+            if xbmc.getCondVisibility(f"Window.IsActive({window})"):
+                return window
+        except Exception:
+            continue
+    return ""
+
+
+def run_selected_mix_keyboard_action(property_name: str, action_label: str = "") -> None:
+    name, kodi_actions = MIX_KEYS.get(property_name, (action_label, {}))
     try:
         command = (xbmc.getInfoLabel(f"ListItem.Property({property_name})") or "").strip()
     except Exception:
         command = ""
+    window = active_music_window()
 
-    if not command:
-        notify(f"No '{action_label}' action is available for the selected item.", xbmcgui.NOTIFICATION_WARNING)
-        finish_plugin_action()
-        return
-
-    try:
-        xbmc.executebuiltin(command)
-        log_mixing(f"Keyboard shortcut executed {action_label}: {command}", xbmc.LOGINFO)
-    except Exception as exc:
-        log_mixing(f"Keyboard shortcut failed for {action_label}: {exc}", xbmc.LOGERROR)
-        notify(str(exc), xbmcgui.NOTIFICATION_ERROR)
+    if command:
+        try:
+            xbmc.executebuiltin(command)
+            log_mixing(f"Keyboard shortcut executed {name}: {command}", xbmc.LOGINFO)
+        except Exception as exc:
+            log_mixing(f"Keyboard shortcut failed for {name}: {exc}", xbmc.LOGERROR)
+            notify(str(exc), xbmcgui.NOTIFICATION_ERROR)
+    elif property_name == "MusicIP.MixAction.Remove" and window == "musicplaylist" and remove_playlist_song_from_mix():
+        pass
+    else:
+        kodi_action = kodi_actions.get(window, "")
+        if kodi_action:
+            xbmc.executebuiltin(f"Action({kodi_action})")
+        log_mixing(f"Keyboard shortcut {name}: the selected item is no song of a mix ({window or 'other'} window); "
+                   + (f"passed on to Kodi ({kodi_action})." if kodi_action else "Kodi binds nothing to the key here."))
 
     finish_plugin_action()
+
+
+def remove_playlist_song_from_mix() -> bool:
+    """Del in Kodi's Now playing playlist on a song of the playing mix: it leaves the mix, and Kodi removes the entry
+    (it keeps the one that plays: that song plays to its end). False when the song isn't one of the playing mix."""
+    try:
+        selected = (xbmc.getInfoLabel("ListItem.FileNameAndPath") or "").strip()
+    except Exception:
+        selected = ""
+    cache_path = playing_mix_cache_path() if selected else ""
+    if not cache_path:
+        return False
+    song = playlist_track_identity(selected)
+    track = next((track for track in load_mix_by_cache_path(cache_path) if canonical_audio_path(track) == song), "")
+    if not track:
+        log_mixing(f"Keyboard shortcut Remove from mix: {selected!r} in the playlist is not in the playing mix "
+                   f"{os.path.basename(cache_path)!r}.")
+        return False
+    name = mix_name(get_saved_mix_metadata(cache_path)) or os.path.basename(cache_path)
+    try:
+        remove_track_from_mix("", 0, -1, track, cache_path=cache_path)
+    except MusicIPError as exc:
+        notify(str(exc), xbmcgui.NOTIFICATION_ERROR)
+        log_mixing(f"Keyboard shortcut Remove from mix in the playlist failed: {exc}", xbmc.LOGERROR)
+        return True
+    playing = canonical_audio_path(str(get_current_music_tag_url() or "")) == song
+    xbmc.executebuiltin("Action(Delete)")  # Kodi's own Del: the entry leaves the playlist
+    label = mix_track_labels(cache_path, [track])[0]
+    log_mixing(f"Keyboard shortcut Remove from mix in the Now playing playlist: {label!r} removed from {name!r} "
+               f"({os.path.basename(cache_path)}); " + ("it plays now, so Kodi keeps its entry until it ends."
+                                                         if playing else "Kodi removes its entry."), xbmc.LOGINFO)
+    notify(plain(f"Removed from {name}: {label}"))
+    return True
+
+
+def get_current_music_tag_url() -> str:
+    tag = get_current_music_tag()
+    try:
+        return (tag.getURL() or "").strip() if tag is not None else ""
+    except Exception:
+        return ""
 
 
 # --- Where a mix's tracks came from: kept with the mix ("track_origins": path -> origin, note), shown in the
@@ -5223,6 +5278,89 @@ def start_radio_from_song(seed: str) -> None:
     seed = str(seed or "").strip()
     if not seed:
         notify("No song was supplied to start the radio from.", xbmcgui.NOTIFICATION_ERROR)
+        return
+    start_radio_station(seed)
+
+
+# --- A mix or a station from an album, an artist or a genre (Kodi's context menu, roadmap I57): its seed is the song
+# most typical of it by sound, the one nearest the centre of its songs' sound prints (soundprint typical). The mix or
+# station is then that song's, as from the song's own context menu.
+
+COLLECTION_FILTERS = {"album": "albumid", "artist": "artistid", "genre": "genreid"}  # Kodi's DBTYPE -> its filter
+
+
+def collection_songs(kind: str, dbid: int) -> list[str]:
+    """The library's songs of an album, an artist or a genre (their files, each once)."""
+    result = execute_jsonrpc("AudioLibrary.GetSongs", {"filter": {COLLECTION_FILTERS[kind]: int(dbid)},
+                                                       "properties": ["file"]})
+    files, seen = [], set()
+    for song in result.get("songs") or []:
+        file = str(song.get("file") or "").strip()
+        if file and canonical_audio_path(file) not in seen:
+            seen.add(canonical_audio_path(file))
+            files.append(file)
+    return files
+
+
+def choose_collection_seed(kind: str, dbid: object, name: str, log=None, progress=None) -> str:
+    """The seed for a mix or a station from an album, an artist or a genre: its song most typical by sound. Raises
+    MusicIPError when there is none (no songs, none analysed, the sound engine not set up)."""
+    log = log or log_mixing
+    what = f"the {kind} {name!r}" if name else f"the {kind} {dbid}"
+    try:
+        dbid = int(dbid)
+    except (TypeError, ValueError):
+        dbid = 0
+    if kind not in COLLECTION_FILTERS or dbid <= 0:
+        raise MusicIPError(f"Kodi did not say which {kind or 'item'} this is.")
+    if progress:
+        progress(5, f"Looking up the songs of the {kind}")
+    files = collection_songs(kind, dbid)
+    if not files:
+        raise MusicIPError(plain(f"{name or 'This ' + kind} has no songs in the library."))
+    if len(files) == 1:
+        log(f"Seed from {what} ({kind} id {dbid}): its only song, {files[0]!r}.", xbmc.LOGINFO)
+        return files[0]
+    if progress:
+        progress(15, f"Finding the song most typical of the {kind}")
+    try:
+        answer = soundprint.typical(soundprint_data(), kodi_userdata(), files)
+    except soundprint.SoundprintError as exc:
+        log(f"Seed from {what} ({kind} id {dbid}, {len(files)} songs): the sound engine found none ({exc.kind}): "
+            f"{exc}", xbmc.LOGWARNING)
+        if exc.kind == soundprint.NOT_ANALYSED:
+            raise MusicIPError(plain(f"None of the {len(files)} songs of {name or 'this ' + kind} has a sound print "
+                                     f"yet.")) from exc
+        if exc.kind == soundprint.NOT_SET_UP:
+            raise MusicIPError(f"{exc} {SOUND_ENGINE_SETUP_HINT}") from exc
+        raise MusicIPError(str(exc)) from exc
+    seed = str(answer["seed"])
+    log(f"Seed from {what} ({kind} id {dbid}): {seed!r}, the most typical by sound of its {len(files)} songs "
+        f"({answer.get('analysed', 0)} with a sound print; similarity to their centre {answer.get('similarity')}; "
+        f"{answer.get('seconds', 0)} s).", xbmc.LOGINFO)
+    return seed
+
+
+def open_collection_mix(kind: str, dbid: object, name: str, size: int) -> None:
+    """ "Create Incipit mix" on an album, an artist or a genre: the mix of its most typical song, opened as from the
+    song's context menu."""
+    try:
+        with BackgroundProgress(plain(f"Mix from {name or kind}")) as progress:
+            seed = choose_collection_seed(kind, dbid, name, progress=progress)
+    except MusicIPError as exc:
+        notify(str(exc), xbmcgui.NOTIFICATION_WARNING)
+        return
+    notify(plain(f"Mix from {name or kind}: {radio_seed_label(seed)}"))
+    xbmc.executebuiltin(f"ActivateWindow(Music,{build_browse_url(seed, max(1, int(size or get_playlist_size())))},return)")
+
+
+def start_collection_radio(kind: str, dbid: object, name: str) -> None:
+    """ "Start Incipit radio" on an album, an artist or a genre: a station from its most typical song."""
+    try:
+        with BackgroundProgress(plain(f"Radio from {name or kind}")) as progress:
+            seed = choose_collection_seed(kind, dbid, name, log=log_radio, progress=progress)
+    except MusicIPError as exc:
+        notify(str(exc), xbmcgui.NOTIFICATION_WARNING)
         return
     start_radio_station(seed)
 
@@ -7444,6 +7582,7 @@ def build_mix_playlist_item(track: str, metadata: dict, mix_position: int) -> xb
         )
     except Exception:
         apply_music_metadata(list_item, label, track_number=mix_position)
+    apply_music_path(list_item, track)  # a song to Kodi, with its file (roadmap I56)
     return list_item
 
 
@@ -9640,6 +9779,17 @@ def router(params: dict[str, str] | None = None) -> None:
     if action == "radio_start_seed":
         # From the library context menu (context_radio.py), run as an action: the current view stays.
         start_radio_from_song(params.get("seed", ""))
+        return
+
+    if action == "radio_start_collection":
+        # From the context menu of an album, an artist or a genre (context_radio.py, roadmap I57).
+        start_collection_radio(params.get("kind", ""), params.get("id", ""), params.get("name", ""))
+        return
+
+    if action == "mix_from_collection":
+        # From the context menu of an album, an artist or a genre (context_mix.py, roadmap I57).
+        open_collection_mix(params.get("kind", ""), params.get("id", ""), params.get("name", ""),
+                            int(params.get("size") or get_playlist_size()))
         return
 
     if action == "radio_favourites":
