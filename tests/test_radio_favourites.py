@@ -225,7 +225,7 @@ class FavouriteInfoTest(RadioBase):
                                      "intent": "dreamy downtempo", "saved_ts": 1792000000, "openness": 3, "drift": 2}])
         self.run_plugin(action="radio_favourites")
         (item,) = [item for _url, item, _folder in kodi.directory_items]
-        self.assertEqual(item.context_menu[0][0], "Information")
+        self.assertEqual(item.context_menu[1][0], "Information")  # after "Play"
         self.assertEqual(item.getMusicInfoTag().getTitle(), "")  # no title: Kodi adds no "Information" for a music file
         self.run_plugin(action="radio_favourite_info", id="f1")
         window = kodi.windows[-1]
@@ -281,7 +281,8 @@ class FavouriteStationsTest(RadioBase):
         self.assertEqual(favourite["name"], self.radio()["events"][0]["seed"])  # no AI name: the picked song
         self.assertNotified(f"Saved as favourite station: 1. {favourite['name']}")
         self.assertEqual(self.radio()["favourite_id"], favourite["id"])
-        self.assertEqual(self.menu(), ["Scan again", "Station information", "Favourite stations (1)", "Stop radio"])
+        self.assertEqual(self.menu(), ["Scan again", "Station information", "Favourite stations (1)",
+                                       "Recent stations (1)", "Stop radio"])
 
     def test_a_station_is_saved_once(self):
         self.save_playing_station()
@@ -523,14 +524,15 @@ class FavouriteStationsTest(RadioBase):
     def test_the_list_and_its_context_menu(self):
         self.save_playing_station()
         self.run_plugin(action="radio_stop")
-        self.assertEqual(self.menu(), ["Scan stations", "Favourite stations (1)"])
+        self.assertEqual(self.menu(), ["Scan stations", "Favourite stations (1)", "Recent stations (1)"])
         kodi.directory_items.clear()
         self.run_plugin(action="radio_favourites")
         (url, item, is_folder), = kodi.directory_items
         self.assertEqual(item.getLabel(), f"1. {self.favourites()[0]['name']}")
         self.assertFalse(is_folder)
         self.assertEqual([label for label, _action in item.context_menu],
-                         ["Information", "Station settings...", "Rename", "Remove from favourites"])
+                         ["Resume", "Play", "Information", "Station settings...",
+                          "Rename", "Remove from favourite stations"])  # it was played: its recent session resumes
         self.assertTrue(item.getLabel2().endswith("| Balanced | Drift slowly"))
 
     def test_a_favourite_keeps_the_settings_it_was_saved_with(self):

@@ -26,6 +26,12 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
+                <setting id="mix_recent_size" type="integer" label="30319" help="30320">
+                    <level>0</level>
+                    <default>10</default>
+                    <constraints><minimum>0</minimum><step>1</step><maximum>50</maximum></constraints>
+                    <control type="slider" format="integer"><popup>false</popup></control>
+                </setting>
             </group>
             <group id="2" label="30431">
                 <setting id="mix_assist_auto_new_mixes" type="boolean" label="30402" help="30403">
@@ -153,6 +159,12 @@
                         </options>
                     </constraints>
                     <control type="spinner" format="string"/>
+                </setting>
+                <setting id="radio_recent_size" type="integer" label="30638" help="30639">
+                    <level>0</level>
+                    <default>10</default>
+                    <constraints><minimum>0</minimum><step>1</step><maximum>50</maximum></constraints>
+                    <control type="slider" format="integer"><popup>false</popup></control>
                 </setting>
             </group>
             <group id="2" label="30431">

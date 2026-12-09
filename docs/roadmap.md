@@ -627,6 +627,82 @@ any audio file outside the library in the music windows (`!ListItem.IsFolder` wi
 is its path when Kodi gives no URL). To verify in Kodi: that the media type adds no unwanted entries of Kodi's own
 to the add-on's songs.
 
+### I55 · One context menu for every station and every mix
+
+From the listener, 2026-12-07, after I53 and I54: "The context menus may be inconsistent. Please check. I want as
+much consistency as possible for all radio station and mix type items." Built the same day on
+`feature/consistent-menus` (from `feature/recent-mixes`). See concept_overview.md, *Context menus of stations and
+mixes*, and findings F66 for what differed.
+
+- One builder each: `station_context_menu` (Current station, Favourite stations, Recent stations) and
+  `mix_context_menu` (Current mix, Playing mix, Saved mixes, Recent mixes); the same order everywhere.
+- New entries where they were missing: Play for every mix (`mix_play`; a recent mix whose files are
+  gone: `mix_resume_recent` with `start=1`), Rename for saved mixes (`mix_rename`, also still in Checks...),
+  Resume for favourites and saved mixes with a recent session, Information and Save as favourite
+  station for a recent station that doesn't play (`radio_recent_info`, `radio_save_recent`).
+- A playing favourite or saved mix shows the playing icon; a click on a playing favourite opens its information
+  instead of starting it afresh.
+
+Not changed: a click on a favourite plays it, on a saved mix opens its listing (a mix is a folder of songs).
+
+On 2026-12-08 the listener shortened two entries: "Resume where it left off" is **Resume**, "Play from the
+start" is **Play** (stations and mixes alike).
+
+### I54 · Recent mixes, resumed where they left off
+
+From the listener, 2026-12-07, as the second step of I53: "the same infrastructure and logic also for mixes", so
+the listener can always pick up where they left off. Built the same day on `feature/recent-mixes` (branched from
+`feature/recent-stations`), on the store the recent stations use (`recent.py`), in its own folder
+(`recent_mixes/`), with its own setting (Settings > Mixing > "Recent mixes to keep", 0 to 50, 10 by default) and
+a "Recent mixes (n)" folder in Mix mode after Saved mixes. See concept_overview.md, *Recent mixes*.
+
+How it differs from a station:
+
+- **Knowing that a mix plays.** A station has a state the service's tick updates; a mix has none. The service
+  follows the playback (`run_recent_mix_tick`, in memory): only when the playing song changes does it ask which mix
+  plays (`match_playing_mix`, as the first screen), so the tick stays light; it keeps the mix with each new song,
+  notes the point every 30 s (`note_mix_point`, the index only), and keeps it as it ended when it stops (after
+  3 s), when other playback replaces it, and when Kodi closes. A mix played from its listing (Kodi queues the
+  listing's `plugin://…play_track` entries) is found too.
+- **One entry per mix file** (`recent_mix_id`), so saving it later makes it the saved mix in the list. An unsaved
+  mix is deleted when a new mix replaces it, so the snapshot holds its songs and sidecar; resuming one whose files
+  are gone restores it as the current mix, not saved (it replaces an unsaved current mix, as a new mix would).
+- **Resuming plays the mix as it is now** (tidied up or edited meanwhile) from its song by file, else the song now
+  in its place; the point as for stations (10 s, 15 s from the end), with the service's seek when Kodi starts the
+  song from its beginning (`recent_mix_resume.json`). The mix's history records "restored" and "resumed".
+
+Not done: the first screen's "Current mix" is unchanged (a resumed saved mix that isn't the current mix shows as
+"Playing mix", as before).
+
+### I53 · Recent stations, resumed where they left off
+
+From the listener, 2026-12-07: "keep a log of recently played Radio stations, so that the last playing state can be
+restored and resumed", favourites and unsaved stations alike, the number configurable, under Radio mode as "Recent
+stations"; a station picked from the list and then saved becomes the saved station there. "The idea is always to
+be able to pick up where the listener left off." Built the same day on `feature/recent-stations`; the mixes follow
+as I54.
+
+Radio mode lists "Recent stations (n)" next to the favourites (Settings > Radio > Stations > "Recent stations to
+keep", 0 to 50, 10 by default; 0 keeps none). Each station has an id of its own (`recent_id`), which it keeps when
+it is resumed. Its state is kept in `recent_stations/` in the add-on's data folder (`recent.py`: `index.json`, a
+snapshot `<id>.json` per station, copies of its collages): when it starts, with each new song, and when it ends,
+however it ends (Stop radio, the player's Stop, Scan again, another station, a mix, other media, Kodi's restart).
+The service notes each second how far the playing song has got (`current_seconds`). A click resumes a station: its
+playlist (the songs it had queued and its last 10 played) from the song it was playing, at the point it had
+reached (from 10 s in; within 15 s of its end, the next song), with the songs it has had (none repeats), what its
+checks turned down, its name, history and collages; its settings as they are now (a favourite's own as saved now;
+a removed favourite plays on as an unsaved station). When Kodi doesn't start the song at that point, the service
+seeks there. The station's history says "Resumed from the recent stations" with when and why it had stopped. A
+favourite is listed once, with its latest session: played from the favourites it still starts fresh, and that
+session takes its place. Context menu: "Resume where it left off", "Start afresh from its picked song" (a favourite
+as from its list), "Remove from recent stations"; the playing station is listed first ("Playing now") and opens its
+information. Everything it does is in the Radio log ("Recent stations: ...").
+
+Related: I5 (a station carrying on when its playlist plays again) is covered for the listener's side: a station
+that stopped can be resumed from the list, with its checks' verdicts; Kodi playing on by itself after a stop still
+doesn't carry the station on. I50 D ("where it left off" for a favourite's fresh start) stays open: the recent
+list resumes a session, the favourite still starts fresh.
+
 ### I49 · A favourite doesn't always open with the same song
 
 From the listener, 2026-11-21; built the same day on `feature/favourite-openers`, changed on 2026-11-23 on

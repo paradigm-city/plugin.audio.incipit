@@ -13,12 +13,12 @@ Kodi music add-on that can create a mix from the currently playing audio track o
 - Includes **Refresh mix** in the context menu to request a new mix for the same seed
 - Includes **Remove from mix** in the context menu to remove a track from the stored current mix
 - A new mix is the **Current mix**; **Save mix** (context menu) keeps it under **Mix mode** -> **Saved mixes**. A new mix replaces a current mix that was not saved.
-- The first screen shows what plays: **Generate mix from playing audio**, then **Current mix** while a mix plays (**Playing mix** for a saved one that is not the current mix) or **Current station** while a station plays, then **Mix mode**, **Radio mode**, **Settings**. A current mix that doesn't play is in Mix mode. Mix mode and Radio mode are built alike: each scans random snippets (Discovery mode; Scan stations) and holds its keepers (**Saved mixes**; **Favourite stations**).
+- The first screen shows what plays: **Generate mix from playing audio**, then **Current mix** while a mix plays (**Playing mix** for a saved one that is not the current mix) or **Current station** while a station plays, then **Mix mode**, **Radio mode**, **Settings**. A current mix that doesn't play is in Mix mode. Mix mode and Radio mode are built alike: each scans random snippets (Discovery mode; Scan stations) and holds its keepers (**Saved mixes**; **Favourite stations**). Each also lists what played lately, **Recent mixes** and **Recent stations**, saved and unsaved ones alike: each resumes where it left off, with the song it was playing at the point it had reached.
 
 ## Settings
 
-- **Mixing**: mix parameters (playlist size, variety, no artist repeat, names), which mixes are checked (new mixes, "More like this"), Character (tolerance, or off), Intent (perspective, or off; accept borderline), Discovery mode (excerpt length, start offset) and saved mixes (consistency check, its interval, automatic repair)
-- **Radio**: the stations' own variety, artist rule and names, checks (on, drift, songs per refill), Character, Intent and "Scan stations" (excerpt length, start offset)
+- **Mixing**: mix parameters (playlist size, variety, no artist repeat, names), how many recent mixes to keep, which mixes are checked (new mixes, "More like this"), Character (tolerance, or off), Intent (perspective, or off; accept borderline), Discovery mode (excerpt length, start offset) and saved mixes (consistency check, its interval, automatic repair)
+- **Radio**: the stations' own variety, artist rule and names, how many recent stations to keep, checks (on, drift, songs per refill), Character, Intent and "Scan stations" (excerpt length, start offset)
 
 A mix is made in three steps: **Source** (the sound engine's songs that sound alike, as far out as the variety lets it reach), **Character** (each song's 8-value profile against the seed's, on a fixed scale for that seed) and **Intent** (the AI's judgement of what the seed is about, from a listening perspective). Character and Intent can each be switched off.
 

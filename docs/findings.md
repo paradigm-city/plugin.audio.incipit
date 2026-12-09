@@ -64,6 +64,19 @@ Not fixed. The planned fix is the library sync: remove a song's sound print when
 
 ## Resolved
 
+### F68 · The keymap names two windows Kodi doesn't know
+
+Found on 2026-12-08 in kodi.log: at every start Kodi logs "Window Translator: Can't find window MyMusicNav" and
+"... MusicFiles" (twice each, for `special://masterprofile` and `special://profile`). Both are names of older Kodi
+versions; their sections in the keymap are ignored. The other two sections (`window10502`, `MusicPlaylist`) cover
+the same windows, so nothing is lost but the log noise.
+
+Fixed in 675bab4 (2026-12-08): both sections are gone from the keymap (`MUSICIP_KEYMAP_CONTENT` in main.py and
+service.py, and the shipped `resources/keymaps/incipit_mix_editing.xml`); the add-on installs the new keymap at its
+next call, as it does whenever the keymap changes.
+
+**Test:** `test_main_plugin_routes.KeyboardShortcutTest.test_the_keymap_names_only_windows_kodi_knows`
+
 ### F67 · The mix keys take Del (and "m") away from Kodi in its music windows
 
 Found on 2026-12-08 when the listener asked to check the keyboard shortcuts ("the Del key should only work as
@@ -94,26 +107,34 @@ entry that plays: that song plays to its end). "m" and "l" in the playlist stay 
 
 **Test:** `test_main_plugin_routes.KeyboardShortcutTest`, `test_main_plugin_routes.PlaylistDeleteTest`
 
-### F68 · The keymap names two windows Kodi doesn't know
+### F66 · The context menus of stations and mixes differed from list to list
 
-Found on 2026-12-08 in kodi.log: at every start Kodi logs "Window Translator: Can't find window MyMusicNav" and
-"... MusicFiles" (twice each, for `special://masterprofile` and `special://profile`). Both are names of older Kodi
-versions; their sections in the keymap are ignored. The other two sections (`window10502`, `MusicPlaylist`) cover
-the same windows, so nothing is lost but the log noise.
+Found on 2026-12-07 when the listener asked to check them. The same kind of item had different menus depending on
+where it was listed:
 
-Fixed in 675bab4 (2026-12-08): both sections are gone from the keymap (`MUSICIP_KEYMAP_CONTENT` in main.py and
-service.py, and the shipped `resources/keymaps/incipit_mix_editing.xml`); the add-on installs the new keymap at its
-next call, as it does whenever the keymap changes.
+- "Station information" on the Current station and the playing recent station, "Information" in the favourites; a
+  recent station that didn't play had no Information at all (nor an Info key action).
+- "Start afresh from its picked song" in Recent stations; the favourites only by a click. A favourite's settings and
+  Rename only in the favourites list, not for the same favourite in Recent stations or as the Current station.
+- A recent station couldn't be saved as a favourite without playing it.
+- Mixes: "Open the mix" only in Recent mixes; Rename only inside Checks...; no way to play a saved or current mix
+  from its start without opening it; "Save mix" first on the Current mix, Information first elsewhere.
+- Removal: "Delete this mix" deleted a saved mix's files without asking, "Remove from favourites" asked, "Remove
+  from recent stations/mixes" didn't.
+- A favourite that was playing could be clicked in the favourites list and started again, fresh, losing its
+  session's place (the recent list sent the playing one to its information).
 
-**Test:** `test_main_plugin_routes.KeyboardShortcutTest.test_the_keymap_names_only_windows_kodi_knows`
+Fixed in 545cd9f (2026-12-07, roadmap I55): one menu builder each for stations and mixes, the same entries in the
+same order wherever they apply, every removal asks, the playing item is marked and opens instead of restarting.
 
-### F63 · Radio's "Vary a favourite's first song" loses an Off saved as the old toggle
+**Test:** `test_radio_recent.FavouriteTest`, `test_radio_recent.InformationTest`, `test_mix_recent.ResumeTest`,
+`test_main_plugin_routes.SavedMixListingTest.test_cleanup_actions`
 
-Found on 2026-11-29 while checking the refills of favourite 28 ("Spliff - Deja Vu"). Since 631481b (2026-11-29) `radio_vary_opener` is a list (0 Off, 1 Narrow, 2 Broad) instead of a toggle. The listener's add-on settings still hold the toggle's `false`, which Kodi can't read as a number: it logs `failed to load value "false" for setting radio_vary_opener` (and `unable to read value of setting`) at every settings read, from the plugin and the service alike, and uses the default, Narrow. `main.station_opener_level` would read `false` as Off, but Kodi never hands it over. So Radio's value is Narrow instead of the listener's Off: a favourite saved now takes Narrow, and a favourite without its own value (saved before I49) varies its first song. Favourites with their own value are not affected (favourite 28 is Off, its own since 18:58).
+### F65 · A stop of the ratings could end in CancelledError instead of its reason
 
-Fixed in 165b5e2 (2026-11-29): at its start the service rewrites a `true` or `false` of `radio_vary_opener` that Kodi stored as the list's value, `false` as 0 (Off) and `true` as 1 (Narrow, the 2 songs it opened with until then), and logs it (`service.migrate_vary_opener`, like the excerpt steps' migration; a number is left alone, so it runs once in effect). Kodi reads the setting again and the warnings stop. A `true` that is Kodi's default may stay in the file until Kodi saves the settings next (Narrow is the default anyway).
+Found on 2026-12-03 while testing F64's fix. When a rating request hit the usage limit, `rating.rate_missing` cancelled the requests not yet started, but `as_completed` hands back cancelled futures too, and their `result()` raised `CancelledError`, which left the function in place of the usage-limit error: the work was abandoned without the listener's message. It only happened with more batches pending than run in parallel (3), e.g. a large mix's albums. Cancelled futures are now skipped. **Test:** `test_mixassist_tidy_up.RatingTest.test_an_expired_login_stops_the_ratings_too` (four batches, one at a time).
 
-**Test:** `test_settings_layout.VaryOpenerToggleTest.test_an_off_saved_as_the_old_toggle_stays_off`
+Fixed in fix/expired-login (2026-12-03).
 
 ### F64 · An expired Claude login was reported as "usage limit reached"
 
@@ -125,11 +146,13 @@ Now the status codes come first (401 login, 429 usage limit), then the login's w
 
 Fixed in fix/expired-login (2026-12-03).
 
-### F65 · A stop of the ratings could end in CancelledError instead of its reason
+### F63 · Radio's "Vary a favourite's first song" loses an Off saved as the old toggle
 
-Found on 2026-12-03 while testing F64's fix. When a rating request hit the usage limit, `rating.rate_missing` cancelled the requests not yet started, but `as_completed` hands back cancelled futures too, and their `result()` raised `CancelledError`, which left the function in place of the usage-limit error: the work was abandoned without the listener's message. It only happened with more batches pending than run in parallel (3), e.g. a large mix's albums. Cancelled futures are now skipped. **Test:** `test_mixassist_tidy_up.RatingTest.test_an_expired_login_stops_the_ratings_too` (four batches, one at a time).
+Found on 2026-11-29 while checking the refills of favourite 28 ("Spliff - Deja Vu"). Since 631481b (2026-11-29) `radio_vary_opener` is a list (0 Off, 1 Narrow, 2 Broad) instead of a toggle. The listener's add-on settings still hold the toggle's `false`, which Kodi can't read as a number: it logs `failed to load value "false" for setting radio_vary_opener` (and `unable to read value of setting`) at every settings read, from the plugin and the service alike, and uses the default, Narrow. `main.station_opener_level` would read `false` as Off, but Kodi never hands it over. So Radio's value is Narrow instead of the listener's Off: a favourite saved now takes Narrow, and a favourite without its own value (saved before I49) varies its first song. Favourites with their own value are not affected (favourite 28 is Off, its own since 18:58).
 
-Fixed in fix/expired-login (2026-12-03).
+Fixed in 165b5e2 (2026-11-29): at its start the service rewrites a `true` or `false` of `radio_vary_opener` that Kodi stored as the list's value, `false` as 0 (Off) and `true` as 1 (Narrow, the 2 songs it opened with until then), and logs it (`service.migrate_vary_opener`, like the excerpt steps' migration; a number is left alone, so it runs once in effect). Kodi reads the setting again and the warnings stop. A `true` that is Kodi's default may stay in the file until Kodi saves the settings next (Narrow is the default anyway).
+
+**Test:** `test_settings_layout.VaryOpenerToggleTest.test_an_off_saved_as_the_old_toggle_stays_off`
 
 ### F62 · A station plays its picked song again in other editions
 
