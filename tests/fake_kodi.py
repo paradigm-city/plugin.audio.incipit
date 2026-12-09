@@ -243,6 +243,7 @@ class KodiState:
         self.info_labels = {}
         self.window_id = 10000
         self.notifications = []
+        self.notification_times = []  # how long each notification stays, in ms (Kodi's default: 5000)
         self.dialog_calls = []
         self.dialog_responses = {}
         self.directory_items = []
@@ -634,6 +635,7 @@ class Dialog:
 
     def notification(self, heading, message, icon=NOTIFICATION_INFO, time=5000, sound=True):
         kodi.notifications.append((heading, message, icon))
+        kodi.notification_times.append(time)
 
 
 class DialogProgressBG:

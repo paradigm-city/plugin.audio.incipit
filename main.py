@@ -186,8 +186,8 @@ def plain(text: object) -> str:
     return "".join(PLAIN_PUNCTUATION.get(ch, ch) for ch in str(text))
 
 
-def notify(message: str, level=xbmcgui.NOTIFICATION_INFO) -> None:
-    xbmcgui.Dialog().notification(ADDON_NAME, plain(message), level)
+def notify(message: str, level=xbmcgui.NOTIFICATION_INFO, seconds: int = 5) -> None:
+    xbmcgui.Dialog().notification(ADDON_NAME, plain(message), level, seconds * 1000)
 
 
 class BackgroundProgress:
@@ -7691,11 +7691,20 @@ CHECK_OFF = -1
 MIX_ASSIST_SECTION = "mix_assist"
 MIX_ASSIST_MESSAGES = {
     mix_assist_claude.NOT_FOUND: "The checks need the Claude Code CLI. Install it, or set its path in the settings.",
-    mix_assist_claude.NOT_LOGGED_IN: "Checks: Claude Code is not logged in. Run \"claude\" once and log in.",
+    mix_assist_claude.NOT_LOGGED_IN: "Checks paused: Claude Code's login has expired or is missing. "
+                                     "Run \"claude auth login\" in a terminal to log in again.",
     mix_assist_claude.USAGE_LIMIT: "Checks: Claude's usage limit is reached. Please try again later.",
     mix_assist_claude.TIMEOUT: "Checks: Claude did not answer in time.",
     mix_assist_claude.FAILED: "Checks: Claude could not judge this mix.",
 }
+# A failure of the account (mix_assist_claude.STOPS_ALL) stays on screen longer than Kodi's 5 s: the checks stay
+# off until the listener acts or the limit resets, and a short toast was easily missed (F64).
+MIX_ASSIST_ACCOUNT_MESSAGE_SECONDS = 20
+
+
+def notify_mix_assist_error(kind: str, exc: Exception, level) -> None:
+    seconds = MIX_ASSIST_ACCOUNT_MESSAGE_SECONDS if kind in mix_assist_claude.STOPS_ALL else 5
+    notify(MIX_ASSIST_MESSAGES.get(kind, str(exc)), level, seconds)
 
 
 def character_limit(index) -> float | None:
@@ -8109,7 +8118,7 @@ def report_automatic_mix_assist_error(exc: Exception) -> None:
     kind = getattr(exc, "kind", "")
     log_ai(f"Checks: {kind}: {exc}", xbmc.LOGWARNING if kind == mix_assist_claude.NOT_FOUND else xbmc.LOGERROR)
     if kind != mix_assist_claude.NOT_FOUND:
-        notify(MIX_ASSIST_MESSAGES.get(kind, str(exc)), xbmcgui.NOTIFICATION_WARNING)
+        notify_mix_assist_error(kind, exc, xbmcgui.NOTIFICATION_WARNING)
 
 
 MORE_LIKE_THIS_STEPS = ["Looking up the tracks", "Rating new music", "Checking the new tracks"]
@@ -9970,7 +9979,7 @@ def router(params: dict[str, str] | None = None) -> None:
                 notify("Saved. Tidy up the mix to apply it.")
         except mix_assist_claude.ClaudeError as exc:
             log_ai(f"Checks: {exc.kind}: {exc}", xbmc.LOGERROR)
-            notify(MIX_ASSIST_MESSAGES.get(exc.kind, str(exc)), xbmcgui.NOTIFICATION_ERROR)
+            notify_mix_assist_error(exc.kind, exc, xbmcgui.NOTIFICATION_ERROR)
         except MusicIPError as exc:
             log_ai(f"Checks: {exc}", xbmc.LOGERROR)
             notify(str(exc), xbmcgui.NOTIFICATION_ERROR)

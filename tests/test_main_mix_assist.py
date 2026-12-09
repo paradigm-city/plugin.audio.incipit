@@ -136,6 +136,13 @@ class TidyUpTest(MixAssistTestCase):
         self.assertNotified("Claude's usage limit is reached")
         self.assertEqual(self.read_mix(self.cache_path), TRACKS)
 
+    def test_an_expired_login_says_how_to_log_in_and_stays_on_screen(self):
+        error = main.mix_assist_claude.ClaudeError(main.mix_assist_claude.NOT_LOGGED_IN, "login expired")
+        with mock.patch.object(main.mix_assist, "tidy_up", side_effect=error):
+            self.run_plugin(action="mix_assist_tidy_up", cache_path=self.cache_path)
+        self.assertNotified("claude auth login")
+        self.assertEqual(kodi.notification_times[-1], main.MIX_ASSIST_ACCOUNT_MESSAGE_SECONDS * 1000)
+
     def test_a_missing_cli_is_reported(self):
         with mock.patch.object(main, "mix_assist_ask", ORIGINAL_ASK), \
                 mock.patch.object(main.mix_assist_claude, "find_cli", return_value=""):
@@ -687,6 +694,14 @@ class ProcessNewMixTest(MixAssistTestCase):
         with mock.patch.object(main.mix_assist, "tidy_up", side_effect=error):
             main.process_mix_assist_request(self.request())
         self.assertNotified("Claude's usage limit is reached")
+        self.assertEqual(self.read_mix(self.cache_path), TRACKS)
+
+    def test_an_expired_login_in_the_background_says_how_to_log_in(self):
+        error = main.mix_assist_claude.ClaudeError(main.mix_assist_claude.NOT_LOGGED_IN, "login expired")
+        with mock.patch.object(main.mix_assist, "tidy_up", side_effect=error):
+            main.process_mix_assist_request(self.request())
+        self.assertNotified("Claude Code's login has expired")
+        self.assertEqual(kodi.notification_times[-1], main.MIX_ASSIST_ACCOUNT_MESSAGE_SECONDS * 1000)
         self.assertEqual(self.read_mix(self.cache_path), TRACKS)
 
     def test_the_playing_mix_is_patched_after_the_next_track(self):

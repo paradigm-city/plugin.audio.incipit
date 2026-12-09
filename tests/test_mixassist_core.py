@@ -20,6 +20,9 @@ from mixassist import cache, claude, dimensions  # noqa: E402
 # The rating prompt's fingerprint. Changing the prompt makes every cached rating invalid (they are re-rated when
 # next needed), so a change must be deliberate: update this value together with the prompt.
 EXPECTED_PROMPT_VERSION = "b42cee6d875f"
+# What the CLI answered every request in Kodi's log on 2026-12-03 (F64).
+EXPIRED_LOGIN = ("Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth "
+                 "login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs")
 
 
 def rating(**values):
@@ -131,6 +134,13 @@ class CliCallTest(unittest.TestCase):
             (FakeCompleted(json.dumps({"subtype": "success", "is_error": True,
                                        "result": "Claude AI usage limit reached|1760000000"})), claude.USAGE_LIMIT),
             (FakeCompleted("", "Not logged in · Please run /login"), claude.NOT_LOGGED_IN),
+            # Kodi's log, 2026-12-03 (F64): "time limit" and "reached" are no usage limit
+            (FakeCompleted(json.dumps({"subtype": "success", "is_error": True, "result": EXPIRED_LOGIN})),
+             claude.NOT_LOGGED_IN),
+            (FakeCompleted(json.dumps({"subtype": "success", "is_error": True, "api_error_status": 401,
+                                       "result": "Invalid bearer token"})), claude.NOT_LOGGED_IN),
+            (FakeCompleted(json.dumps({"subtype": "success", "is_error": True,
+                                       "result": "You've hit your limit · resets 3pm"})), claude.USAGE_LIMIT),
             (FakeCompleted(json.dumps({"subtype": "error_during_execution", "is_error": True, "result": "boom"})),
              claude.FAILED),
             (subprocess.TimeoutExpired("claude", 1), claude.TIMEOUT),

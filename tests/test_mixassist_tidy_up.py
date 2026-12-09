@@ -189,6 +189,19 @@ class RatingTest(unittest.TestCase):
         self.assertIsNotNone(self.store.get("rg:0"))
         self.assertIsNone(self.store.get("rg:20"))
 
+    def test_an_expired_login_stops_the_ratings_too(self):
+        asked = []
+
+        def ask(system, schema, message):
+            asked.append(message)
+            raise claude.ClaudeError(claude.NOT_LOGGED_IN, "login expired")
+
+        units = [self.unit(f"rg:{i}") for i in range(65)]  # four batches
+        with self.assertRaises(claude.ClaudeError) as caught:
+            rating.rate_missing(units, self.store, ask, parallel=1)
+        self.assertEqual(caught.exception.kind, claude.NOT_LOGGED_IN)
+        self.assertLess(len(asked), 4)  # the rest were cancelled (the next one may already have started)
+
 
 class ChecksTest(unittest.TestCase):
     def unit(self, artist, title):
