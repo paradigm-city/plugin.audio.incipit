@@ -6,8 +6,9 @@ that window (Window(12006).addControls): unlike a dialog they take no keys, so t
 always. Each window shows one page at a time and turns to the next in place (a fade; dots tell which page):
 
 - "On air", above: what is played. The song, why it is here (what the checks know of it), the station or mix, its
-  sound, what comes next. A new song starts it again with the song; then it turns every UPPER_SECONDS.
-- "Context", below: beyond what is played, slower (LOWER_SECONDS) and never at the same moment as the one above.
+  sound, what comes next. A new song starts it again with the song; then it turns every UPPER_SECONDS (a setting).
+- "Context", below: beyond what is played, slower (LOWER_SECONDS, a setting) and never at the same moment as the one
+  above.
   The artist's and the album's description from Kodi's library, a long one in parts at its paragraphs (a new song
   turns the window to a new artist, a few seconds after the one above); for an album Kodi's library has no
   description of, a note Claude writes from the web, once per album (AlbumNotes); the music's background, era and
@@ -17,8 +18,9 @@ always. Each window shows one page at a time and turns to the next in place (a f
 
 Nothing about what the listener won't hear: no songs the checks turned down or took out (the listener, 2026-11-06).
 
-Settings > Screen: the screen on or off ("playback_screen"), and whether albums are looked up on the web
-("playback_screen_album_web"); both on by default.
+Settings > Screen, everything of the screen: on or off ("playback_screen"), how long a page stays above and below
+("playback_screen_upper_seconds", "playback_screen_lower_seconds"), and whether albums are looked up on the web
+("playback_screen_album_web").
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ import xbmcgui
 from logs import log_ai, log_general
 
 VISUALISATION_WINDOW = 12006  # Kodi's full-screen music screen (WINDOW_VISUALISATION)
-UPPER_SECONDS, LOWER_SECONDS = 15, 60  # how long a page stays (a setting later)
+UPPER_SECONDS, LOWER_SECONDS = 15, 60  # how long a page stays by default (Settings > Screen: PlaybackScreen.pace)
 QUIET_SECONDS = 5  # the windows don't change within this time of each other
 UPPER_ORDER = ("song", "judgement", "source", "sound", "up_next")
 LOWER_ORDER = ("artist", "album", "background", "era", "scene", "journey", "refills", "history")
@@ -747,6 +749,7 @@ class PlaybackScreen:
         self.albums = AlbumNotes()
         self.album_pending = False  # a note about the playing album came in: the window below turns to it
         self.turned_off = False  # the listener turned the screen off ("playback_screen")
+        self.pace_seconds: tuple = ()  # how long a page stays above and below, as last logged
         self.song, self.window, self.accent = "", None, "FF4A90D9"
         self.lower_restart = False
         self.lower_about: tuple = ()  # the artist or album whose description is below
@@ -768,6 +771,7 @@ class PlaybackScreen:
         if self.turned_off:
             self.turned_off = False
             log_general("Playback screen: on again (Settings > Screen > Show the playback screen).")
+        upper_seconds, lower_seconds = self.pace(plugin)
         try:
             here = xbmcgui.getCurrentWindowId() == VISUALISATION_WINDOW and xbmc.Player().isPlayingAudio()
             song = xbmc.Player().getPlayingFile() if here else ""
@@ -783,9 +787,9 @@ class PlaybackScreen:
         if self.albums.arrived:
             arrived, self.albums.arrived = self.albums.arrived, ""
             self.album_pending = not first and arrived == album_key(album_facts())
-        upper_due = first or new_song or (now - self.upper.shown_ts >= UPPER_SECONDS
+        upper_due = first or new_song or (now - self.upper.shown_ts >= upper_seconds
                                           and now - self.lower.shown_ts >= QUIET_SECONDS)
-        lower_due = (first or self.lower_restart or self.album_pending or now - self.lower.shown_ts >= LOWER_SECONDS
+        lower_due = (first or self.lower_restart or self.album_pending or now - self.lower.shown_ts >= lower_seconds
                      or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
         if not upper_due and not lower_due:
             return
@@ -816,13 +820,24 @@ class PlaybackScreen:
                 index = 0
             elif arrived:  # the note about the album that plays came in from the web: shown at once
                 index, why = album_at, "the album's note came in from the web"
-            elif now - self.lower.shown_ts < LOWER_SECONDS and self.lower.controls:
+            elif now - self.lower.shown_ts < lower_seconds and self.lower.controls:
                 return  # a new song, but nothing of it to show below: the page stays its time
             else:
                 index = self.next_index(self.lower, lower)
             self.show(self.lower, lower, index, now, why)
             if lower and lower[index]["kind"] in ("artist", "album"):
                 self.lower_about = (lower[index]["kind"], lower[index]["title"])
+
+    def pace(self, plugin) -> tuple[int, int]:
+        """How long a page stays above and below (Settings > Screen), logged when it changes."""
+        upper = max(5, plugin.get_setting_int("playback_screen_upper_seconds", 15))
+        lower = max(15, plugin.get_setting_int("playback_screen_lower_seconds", 60))
+        if (upper, lower) != self.pace_seconds:
+            log_general(f"Playback screen: a page stays {upper} s above and {lower} s below (Settings > Screen)"
+                        + (f"; before {self.pace_seconds[0]} s and {self.pace_seconds[1]} s." if self.pace_seconds
+                           else "."))
+            self.pace_seconds = (upper, lower)
+        return upper, lower
 
     @staticmethod
     def next_index(window: PageWindow, pages: list[dict]) -> int:

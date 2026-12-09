@@ -619,3 +619,19 @@ msgstr ""
 msgctxt "#30955"
 msgid "For an album Kodi's library has no description of, Claude looks it up on the web once and writes a short note about it for the window below (about 20 seconds, with Claude Code: Settings > Advanced). An album it finds nothing about is not looked up again. Off: only what Kodi's library knows."
 msgstr ""
+
+msgctxt "#30956"
+msgid "Seconds per page above"
+msgstr ""
+
+msgctxt "#30957"
+msgid "How long the window above (On air: the song, why it is there, the station or mix, its sound, up next) shows a page before it turns to the next. A new song always starts it again with the song."
+msgstr ""
+
+msgctxt "#30958"
+msgid "Seconds per page below"
+msgstr ""
+
+msgctxt "#30959"
+msgid "How long the window below (Context: the artist and the album, the music's background, the station's journey or the mix's story) shows a page before it turns to the next. A long description comes in parts, a page each. The two windows never turn at the same moment."
+msgstr ""
