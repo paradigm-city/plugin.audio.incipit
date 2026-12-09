@@ -393,6 +393,31 @@ class ScreenSettingTest(ScreenCase):
         self.assertEqual(kodi.window_controls.get(VIS, []), [])
         self.assertEqual((self.asked, self.album_asked), ([], []))
 
+    def test_the_pages_turn_at_the_pace_set(self):
+        kodi.settings["playback_screen_upper_seconds"] = "30"
+        kodi.settings["playback_screen_lower_seconds"] = "120"
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        upper, lower = self.screen.upper.shown_ts, self.screen.lower.shown_ts
+        self.tick(UPPER)  # the default time: nothing turns
+        self.assertEqual(self.screen.upper.shown_ts, upper)
+        self.tick(30 - UPPER)
+        self.assertNotEqual(self.screen.upper.shown_ts, upper)
+        self.assertEqual(self.screen.lower.shown_ts, lower)
+        self.tick(LOWER - 30)
+        self.assertEqual(self.screen.lower.shown_ts, lower)
+        for _ in range(120 - LOWER + playback_screen.QUIET_SECONDS + 1):
+            self.tick()
+        self.assertNotEqual(self.screen.lower.shown_ts, lower)
+
+    def test_the_defaults_are_the_settings_defaults(self):
+        from xml.etree import ElementTree
+        root = ElementTree.parse(os.path.join(fake_kodi.ADDON_DIR, "resources", "settings.xml")).getroot()
+        defaults = {node.get("id"): node.findtext("default") for node in root.iter("setting")}
+        self.assertEqual((defaults["playback_screen_upper_seconds"], defaults["playback_screen_lower_seconds"]),
+                         (str(UPPER), str(LOWER)))
+
 
 class AlbumNoteTest(ScreenCase):
     def album_note_path(self):
