@@ -1,4 +1,5 @@
-"""The settings' layout (Mixing, Radio, Advanced, Logging), Radio's own values and their one-time copy from Mixing's."""
+"""The settings' layout (Mixing, Radio, Screen, Advanced, Logging), Radio's own values and their one-time copy from
+Mixing's."""
 
 import os
 import re
@@ -20,8 +21,11 @@ def categories():
 
 
 class LayoutTest(unittest.TestCase):
-    def test_four_sections(self):
-        self.assertEqual(list(categories()), ["mix", "radio", "advanced", "logging"])
+    def test_five_sections(self):
+        self.assertEqual(list(categories()), ["mix", "radio", "screen", "advanced", "logging"])
+
+    def test_the_playback_screen_has_its_own_section(self):
+        self.assertEqual(categories()["screen"], ["playback_screen", "playback_screen_album_web"])
 
     def test_radio_and_mixing_have_their_own_values(self):
         found = categories()

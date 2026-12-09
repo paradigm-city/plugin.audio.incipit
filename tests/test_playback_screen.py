@@ -10,6 +10,7 @@ from fake_kodi import kodi
 from support import SourceTestCase, load_addon_module, main, service
 
 playback_screen = load_addon_module("playback_screen")
+REAL_MIX_ASSIST_ASK = main.mix_assist_ask
 VIS = playback_screen.VISUALISATION_WINDOW
 UPPER, LOWER = playback_screen.UPPER_SECONDS, playback_screen.LOWER_SECONDS
 
@@ -17,6 +18,9 @@ SONGS = [f"D:\\music\\Artist {n}\\Album\\{n:02d} Song {n}.mp3" for n in range(1,
 NOTES = {"notes": [{"kind": "background", "headline": "Born in Basildon", "text": "Synth-pop from Essex."},
                    {"kind": "era", "headline": "The mid-eighties", "text": "Cold war, warm synths."},
                    {"kind": "scene", "headline": "Mute Records", "text": "Daniel Miller's label."}]}
+NOT_FOUND = {"found": False, "text": "", "sources": []}
+ALBUM_NOTE = {"found": True, "text": "Recorded in Berlin in 1976 with Conny Plank. Their third album.",
+              "sources": ["Wikipedia", "Discogs"]}
 
 
 class ScreenCase(SourceTestCase):
@@ -34,6 +38,8 @@ class ScreenCase(SourceTestCase):
                                  "MusicPlayer.Cover": "D:\\music\\Artist 1\\Album\\folder.jpg",
                                  "MusicPlayer.offset(1).Title": "Song 2", "MusicPlayer.offset(1).Artist": "Artist 2"})
         self.asked = []
+        self.album_asked = []  # (message, the request's options)
+        self.album_answer = NOT_FOUND
         patcher = mock.patch.object(main, "mix_assist_ask", lambda: self.fake_ask)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -41,6 +47,9 @@ class ScreenCase(SourceTestCase):
         playback_screen.RATINGS.clear()
 
     def fake_ask(self, prompt, schema, message, **kwargs):
+        if prompt == playback_screen.ALBUM_PROMPT:
+            self.album_asked.append((message, kwargs))
+            return self.album_answer
         self.asked.append(message)
         return NOTES
 
@@ -53,9 +62,9 @@ class ScreenCase(SourceTestCase):
     def tick(self, seconds=1):
         self.clock.advance(seconds)
         self.screen.tick()
-        thread = self.screen.context.thread
-        if thread:
-            thread.join(5)
+        for thread in (self.screen.context.thread, self.screen.albums.thread):
+            if thread:
+                thread.join(5)
 
     def next_lower(self):
         """On to the window below's next page: it may wait a few seconds for the one above (never both at once)."""
@@ -358,3 +367,125 @@ class LayoutTest(SourceTestCase):
         self.assertEqual(playback_screen.fit_lines("a\nb\nc\nd", 2), "a\nb")
         fitted = playback_screen.fit_lines("word " * 100, 2)
         self.assertLessEqual(len(fitted), 2 * playback_screen.BODY_CHARS + 2)  # with " …"
+
+
+class ScreenSettingTest(ScreenCase):
+    def test_the_screen_can_be_turned_off_and_on(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertTrue(kodi.window_controls[VIS])
+        kodi.settings["playback_screen"] = "false"
+        self.tick()
+        self.assertEqual(kodi.window_controls[VIS], [])
+        self.tick(UPPER)
+        self.assertEqual(kodi.window_controls[VIS], [])
+        kodi.settings["playback_screen"] = "true"
+        self.tick()
+        self.assertTrue(kodi.window_controls[VIS])
+
+    def test_off_from_the_start_nothing_is_shown_or_asked(self):
+        kodi.settings["playback_screen"] = "false"
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.tick(LOWER)
+        self.assertEqual(kodi.window_controls.get(VIS, []), [])
+        self.assertEqual((self.asked, self.album_asked), ([], []))
+
+
+class AlbumNoteTest(ScreenCase):
+    def album_note_path(self):
+        return os.path.join(main.get_profile_dir(), playback_screen.ALBUM_FILE)
+
+    def test_an_album_kodi_knows_nothing_of_is_looked_up_on_the_web_once(self):
+        self.album_answer = ALBUM_NOTE
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()  # shown: the album is looked up in the background
+        self.assertEqual(len(self.album_asked), 1)
+        message, options = self.album_asked[0]
+        self.assertIn("Album: Album", message)
+        self.assertIn("Year (in the listener's library): 1977", message)
+        self.assertEqual(options["tools"], main.mix_assist_claude.WEB_TOOLS)
+        self.assertEqual(options["effort"], "low")
+        for _ in range(playback_screen.QUIET_SECONDS + 1):  # the note came in: the window below turns to it
+            self.tick()
+        self.assertEqual(self.window_texts("lower"), ["[B]THE ALBUM[/B]", "Album (1977)", ALBUM_NOTE["text"],
+                                                      "From the web by Claude: Wikipedia, Discogs"])
+        kodi.go_to(1)  # another song of the same album
+        self.tick(UPPER)
+        stored = json.load(open(self.album_note_path(), encoding="utf-8"))
+        self.assertEqual(list(stored), ["artist 1|album"])
+        later = playback_screen.PlaybackScreen(service.load_plugin_module)  # after Kodi's next start: from the file
+        later.tick()
+        self.assertEqual(len(self.album_asked), 1)
+
+    def test_an_album_with_a_description_in_kodis_library_is_not_looked_up(self):
+        kodi.info_labels["MusicPlayer.Property(Album_Description)"] = "Their sixth album."
+        self.album_answer = ALBUM_NOTE
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.album_asked, [])
+        album = [item for item in playback_screen.library_pages() if item["kind"] == "album"]
+        self.assertEqual(album[0]["meta"], "From Kodi's library")
+
+    def test_an_album_the_web_knows_nothing_of_gets_no_page_and_no_second_request(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(len(self.album_asked), 1)
+        _upper, lower = playback_screen.build_pages(main, self.clock.now, albums=self.screen.albums)
+        self.assertNotIn("album", [item["kind"] for item in lower])
+        self.assertEqual(json.load(open(self.album_note_path(), encoding="utf-8"))["artist 1|album"]["found"], False)
+        self.tick(UPPER)
+        self.assertEqual(len(self.album_asked), 1)
+
+    def test_no_look_up_when_the_listener_turned_it_off(self):
+        kodi.settings["playback_screen_album_web"] = "false"
+        self.album_answer = ALBUM_NOTE
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.tick(LOWER)
+        self.assertEqual(self.album_asked, [])
+
+    def test_a_failed_look_up_is_tried_again_later(self):
+        def failing(prompt, schema, message, **kwargs):
+            if prompt == playback_screen.ALBUM_PROMPT:
+                self.album_asked.append((message, kwargs))
+                raise main.mix_assist_claude.ClaudeError(main.mix_assist_claude.TIMEOUT, "Claude did not answer.")
+            return NOTES
+
+        with mock.patch.object(main, "mix_assist_ask", lambda: failing):
+            self.start_station()
+            kodi.window_id = VIS
+            self.tick()
+            self.tick(UPPER)
+            self.assertEqual(len(self.album_asked), 1)
+            self.assertFalse(os.path.exists(self.album_note_path()))
+        self.album_answer = ALBUM_NOTE
+        self.clock.advance(playback_screen.ALBUM_RETRY_SECONDS)
+        self.tick(UPPER)
+        self.assertEqual(len(self.album_asked), 2)
+
+
+class ClaudeRequestTest(ScreenCase):
+    def test_the_screens_requests_reach_claude_with_their_effort_and_tools(self):  # F71
+        calls = []
+
+        def fake_claude_ask(cli, system_prompt, schema, message, **kwargs):
+            calls.append(kwargs)
+            return NOT_FOUND
+
+        with mock.patch.object(main.mix_assist_claude, "find_cli", lambda configured="": "claude.exe"), \
+                mock.patch.object(main.mix_assist_claude, "ask", fake_claude_ask):
+            ask = REAL_MIX_ASSIST_ASK()  # main.mix_assist_ask as it is (ScreenCase replaces it with a fake)
+            ask(playback_screen.ALBUM_PROMPT, playback_screen.ALBUM_SCHEMA, "Album: X", effort="low",
+                tools=main.mix_assist_claude.WEB_TOOLS, timeout=playback_screen.ALBUM_TIMEOUT)
+            ask(playback_screen.CONTEXT_PROMPT, playback_screen.CONTEXT_SCHEMA, "Seed: X", effort="low")
+        self.assertEqual((calls[0]["effort"], calls[0]["tools"], calls[0]["timeout"]),
+                         ("low", main.mix_assist_claude.WEB_TOOLS, playback_screen.ALBUM_TIMEOUT))
+        self.assertEqual((calls[1]["effort"], calls[1]["tools"]), ("low", ()))
+        self.assertEqual(calls[0]["model"], main.ai_model("checks"))
