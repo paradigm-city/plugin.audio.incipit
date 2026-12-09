@@ -1,0 +1,360 @@
+"""The playback screen (I36, prototype): two windows laid onto Kodi's full-screen music screen while a station or a
+mix plays, "On air" above (what is played) and "Context" below (beyond it), each turning its pages in place."""
+
+import json
+import os
+from unittest import mock
+
+import fake_kodi
+from fake_kodi import kodi
+from support import SourceTestCase, load_addon_module, main, service
+
+playback_screen = load_addon_module("playback_screen")
+VIS = playback_screen.VISUALISATION_WINDOW
+UPPER, LOWER = playback_screen.UPPER_SECONDS, playback_screen.LOWER_SECONDS
+
+SONGS = [f"D:\\music\\Artist {n}\\Album\\{n:02d} Song {n}.mp3" for n in range(1, 21)]
+NOTES = {"notes": [{"kind": "background", "headline": "Born in Basildon", "text": "Synth-pop from Essex."},
+                   {"kind": "era", "headline": "The mid-eighties", "text": "Cold war, warm synths."},
+                   {"kind": "scene", "headline": "Mute Records", "text": "Daniel Miller's label."}]}
+
+
+class ScreenCase(SourceTestCase):
+    """A library, a station's mixes, a song playing; the screen and its helpers."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = self.use_clock()
+        for n, file in enumerate(SONGS, start=1):
+            kodi.library.add_song(file, title=f"Song {n}", artist=f"Artist {n}", duration=240)
+        for index, seed in enumerate(SONGS):
+            self.source.set_mix(seed, [SONGS[(index + k) % len(SONGS)] for k in range(1, 5)])
+        kodi.info_labels.update({"MusicPlayer.Title": "Song 1", "MusicPlayer.Artist": "Artist 1",
+                                 "MusicPlayer.Album": "Album", "MusicPlayer.Year": "1977",
+                                 "MusicPlayer.Cover": "D:\\music\\Artist 1\\Album\\folder.jpg",
+                                 "MusicPlayer.offset(1).Title": "Song 2", "MusicPlayer.offset(1).Artist": "Artist 2"})
+        self.asked = []
+        patcher = mock.patch.object(main, "mix_assist_ask", lambda: self.fake_ask)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.screen = playback_screen.PlaybackScreen(service.load_plugin_module)
+        playback_screen.RATINGS.clear()
+
+    def fake_ask(self, prompt, schema, message, **kwargs):
+        self.asked.append(message)
+        return NOTES
+
+    def start_station(self):
+        self.run_plugin(action="radio_on")
+        self.run_plugin(action="radio_play")
+        self.clock.advance(5)
+        service.run_radio_tick()
+
+    def tick(self, seconds=1):
+        self.clock.advance(seconds)
+        self.screen.tick()
+        thread = self.screen.context.thread
+        if thread:
+            thread.join(5)
+
+    def next_lower(self):
+        """On to the window below's next page: it may wait a few seconds for the one above (never both at once)."""
+        shown = self.screen.lower.shown_ts
+        self.tick(LOWER)
+        for _ in range(playback_screen.QUIET_SECONDS + 1):
+            if self.screen.lower.shown_ts != shown:
+                return
+            self.tick()
+        self.fail("the window below didn't turn")
+
+    def window_texts(self, which):
+        controls = getattr(self.screen, which).controls
+        return [control.args[0] if isinstance(control, fake_kodi.ControlLabel) else control.text
+                for control in controls if not isinstance(control, fake_kodi.ControlImage)]
+
+    def dots(self, which):
+        """The window's page dots, ● for the shown page (in the highlight colour), ○ for the others."""
+        return "".join("●" if control.kwargs.get("colorDiffuse") == self.screen.accent else "○"
+                       for control in getattr(self.screen, which).controls
+                       if isinstance(control, fake_kodi.ControlImage) and control.args[0] == playback_screen.DOT_IMAGE)
+
+    def kicker(self, which):
+        return self.window_texts(which)[0]
+
+    def rate(self, path, **values):
+        """Character's rating of the song's album, as a check would have stored it."""
+        unit = main.mix_assist_library.resolve([path], main.execute_jsonrpc, {})[0]
+        store = main.mix_assist_cache.RatingCache(main.mix_assist_cache_path())
+        rating = dict(dict.fromkeys(main.mix_assist_dimensions.SCALE_KEYS, 5.0), sounding_year=1985.0,
+                      description="Rated by test")
+        rating.update(values)
+        store.put(unit["key"], rating, "test", "test")
+        store.close()
+
+    def add_event(self, **event):
+        state = main.get_radio_state()
+        state["events"] = state.get("events", []) + [dict(event, ts=int(self.clock.now))]
+        main.save_radio_state(state)
+
+
+class PlaybackScreenTest(ScreenCase):
+    def test_nothing_outside_the_full_screen_music_screen(self):
+        self.start_station()
+        self.tick()
+        self.assertEqual(kodi.window_controls.get(VIS, []), [])
+
+    def test_a_station_gets_both_windows(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        upper = self.window_texts("upper")
+        self.assertEqual(upper[0], "[B]NOW PLAYING[/B]")
+        self.assertEqual(self.dots("upper"), "●○○○")  # the pages (song, why, on air, up next) and which one this is
+        self.assertEqual(upper[1:3], ["Song 1", "Artist 1"])
+        self.assertEqual(self.kicker("lower"), "[B]THE STATION'S JOURNEY[/B]")
+        self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))
+        _x, upper_y, _w, upper_h = self.screen.upper.controls[0].rect
+        _x, lower_y, _w, _h = self.screen.lower.controls[0].rect
+        self.assertEqual(lower_y, upper_y + upper_h + playback_screen.GAP)
+
+    def test_the_window_above_turns_its_pages_in_place(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        kickers = [self.kicker("upper")]
+        for _ in range(4):
+            self.tick(UPPER)
+            kickers.append(self.kicker("upper"))
+        self.assertEqual(kickers, ["[B]NOW PLAYING[/B]", "[B]WHY THIS SONG[/B]", "[B]ON AIR[/B]", "[B]UP NEXT[/B]",
+                                   "[B]NOW PLAYING[/B]"])
+        self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))  # the old pages are gone
+
+    def test_a_new_song_starts_the_window_above_again(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.tick(UPPER)
+        lower = list(self.screen.lower.controls)
+        kodi.go_to(1)
+        kodi.info_labels["MusicPlayer.Title"] = "Song 2"
+        self.tick()
+        self.assertEqual(self.window_texts("upper")[:2], ["[B]NOW PLAYING[/B]", "Song 2"])
+        self.assertEqual(self.dots("upper"), "●○○○")
+        self.assertEqual(self.screen.lower.controls, lower)  # the context stays
+
+    def test_the_context_comes_from_claude_once_and_turns_slowly(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()  # shown: the notes are asked for in the background
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("Seed: ", self.asked[0])
+        self.next_lower()
+        self.assertEqual(self.kicker("lower"), "[B]BACKGROUND[/B]")
+        self.assertEqual(self.window_texts("lower")[1:3], ["Born in Basildon", "Synth-pop from Essex."])
+        for expected in ("[B]THE ERA[/B]", "[B]THE SCENE[/B]", "[B]THE STATION'S JOURNEY[/B]"):
+            self.next_lower()
+            self.assertEqual(self.kicker("lower"), expected)
+        self.assertEqual(len(self.asked), 1)
+        stored = json.load(open(os.path.join(main.get_profile_dir(), playback_screen.CONTEXT_FILE), encoding="utf-8"))
+        self.assertEqual(len(stored), 1)
+
+    def test_the_two_windows_never_change_at_once(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        changes = []
+        for _ in range(3 * LOWER):
+            before = (self.screen.upper.shown_ts, self.screen.lower.shown_ts)
+            self.tick()
+            after = (self.screen.upper.shown_ts, self.screen.lower.shown_ts)
+            changes.append((after[0] != before[0], after[1] != before[1]))
+        self.assertNotIn((True, True), changes)
+        self.assertGreaterEqual(sum(lower for _upper, lower in changes), 2)
+
+    def test_nothing_about_what_wont_be_heard(self):
+        self.start_station()
+        self.add_event(kind="refill", seed="Artist 3 - Song 3", checked=True, added=["Artist 4 - Song 4"],
+                       removed=[{"track": "Suede - She", "reason": "Mid-90s guitar Britpop"}],
+                       skipped=[{"track": "Blur - Girls", "reason": "Too cheerful"}])
+        upper, lower = playback_screen.build_pages(main, self.clock.now)
+        refills = next(item for item in lower if item["kind"] == "refills")
+        self.assertEqual((refills["title"], refills["body"]),
+                         ("1 song added from Artist 3 - Song 3", "Artist 4 - Song 4"))
+        everything = json.dumps(upper + lower)
+        self.assertNotIn("Suede", everything)
+        self.assertNotIn("Blur", everything)
+
+    def test_why_this_song_from_the_checks(self):
+        self.start_station()
+        self.rate(kodi.player.file, energy=7.5, mood=2.5, production=9.0, sounding_year=1987.0)
+        self.add_event(kind="refill", profile=dict(energy=7.0, mood=3.0, production=4.0, sounding_year=1988,
+                                                   description="Dark, driving synth anthems"))
+        upper, _lower = playback_screen.build_pages(main, self.clock.now)
+        pages = {item["kind"]: item for item in upper}
+        why = pages["judgement"]
+        self.assertEqual(why["title"], "Rated by test")
+        self.assertIn("Like the station: energy driving, mood brooding", why["body"])
+        self.assertIn("sounds like 1987", why["body"])
+        self.assertIn("Apart: production glossy, where the station is natural.", why["body"])
+        self.assertTrue(why["meta"].startswith("The picked song"))  # the station's first song
+        self.assertEqual(pages["sound"]["title"], "Dark, driving synth anthems")
+        self.assertEqual(pages["sound"]["body"],
+                         "energy driving · mood brooding · production natural · sounds like 1988")
+        self.assertEqual([item["kind"] for item in upper],
+                         [kind for kind in playback_screen.UPPER_ORDER if kind in pages])
+
+    def test_leaving_the_screen_takes_the_windows_away(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        kodi.window_id = 10502
+        self.tick()
+        self.assertEqual(kodi.window_controls[VIS], [])
+        kodi.window_id = VIS
+        self.tick()
+        self.assertTrue(kodi.window_controls[VIS])
+        kodi.window_controls[VIS] = []  # Kodi unloaded the window when it was left: the controls went with it
+        kodi.window_id = 10000
+        self.tick()
+        self.assertEqual(self.screen.controls, [])
+
+    def test_music_that_is_neither_a_station_nor_a_mix_gets_none(self):
+        kodi.play_file(SONGS[0])
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(kodi.window_controls.get(VIS, []), [])
+
+    def test_a_mix_gets_its_own_pages(self):
+        kodi.play_file(SONGS[0])
+        kodi.respond("select", 0)
+        self.run_plugin(action="generate_current_mix")
+        kodi.window_id = VIS
+        self.tick()
+        self.tick(UPPER)
+        self.assertEqual(self.window_texts("upper")[:3],
+                         ["[B]WHY THIS SONG[/B]", "Not rated yet", "Character Balanced · Intent Mixed"])
+        self.assertEqual(self.dots("upper"), "○●○○")
+        self.tick(UPPER)
+        texts = self.window_texts("upper")
+        self.assertEqual(texts[0], "[B]MIX[/B]")
+        self.assertIn("Created ", " ".join(texts))
+
+    def test_a_station_that_ends_takes_its_windows_with_it(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        main.end_playing_station("manual_stop")
+        self.tick(UPPER)
+        self.assertEqual(kodi.window_controls[VIS], [])
+
+    def test_without_claude_the_context_is_what_the_station_knows(self):
+        def no_cli():
+            raise main.mix_assist_claude.ClaudeError(main.mix_assist_claude.NOT_FOUND, "The Claude CLI was not found.")
+
+        with mock.patch.object(main, "mix_assist_ask", no_cli):
+            self.start_station()
+            kodi.window_id = VIS
+            self.tick()
+            self.next_lower()
+        self.assertEqual(self.kicker("lower"), "[B]THE STATION'S JOURNEY[/B]")
+        self.assertEqual(self.asked, [])
+
+
+class LibraryTextTest(ScreenCase):
+    BIO = ("Depeche Mode are an English electronic band formed in Basildon in 1980. " * 3
+           + "\n\nShort second paragraph.\nAnd a third one."
+           + "\n\n" + "A very long paragraph about the later years, sentence after sentence. " * 6)
+
+    def setUp(self):
+        super().setUp()
+        kodi.info_labels.update({"MusicPlayer.Property(Artist_Description)": self.BIO,
+                                 "MusicPlayer.Property(Album_Description)": "Their sixth album."})
+
+    def test_the_descriptions_come_first_below_in_parts_that_fit(self):
+        pages = playback_screen.library_pages()
+        artist = [item for item in pages if item["kind"] == "artist"]
+        self.assertGreater(len(artist), 2)
+        self.assertTrue(all(item["title"] == "Artist 1" for item in artist))
+        self.assertEqual(artist[0]["meta"], f"From Kodi's library · 1 of {len(artist)}")
+        lines = playback_screen.LOWER_BODY_LINES + 1
+        self.assertTrue(all(playback_screen.lines_needed(item["body"]) <= lines for item in artist))
+        self.assertIn("Short second paragraph.\nAnd a third one.", [item["body"] for item in artist])  # together
+        self.assertTrue(artist[0]["body"].startswith("Depeche Mode are"))
+        self.assertTrue(all(item["body"].endswith(".") for item in artist))  # at sentences, not mid-sentence
+        album = [item for item in pages if item["kind"] == "album"]
+        self.assertEqual([(item["title"], item["body"], item["meta"]) for item in album],
+                         [("Album (1977)", "Their sixth album.", "From Kodi's library")])
+
+    def test_a_new_song_turns_the_window_below_to_its_artist(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.kicker("lower"), "[B]THE ARTIST[/B]")
+        self.next_lower()
+        self.assertEqual(self.kicker("lower"), "[B]THE ARTIST[/B]")  # its second part
+        self.assertIn("2 of", self.window_texts("lower")[-1])
+        kodi.go_to(1)
+        kodi.info_labels.update({"MusicPlayer.Title": "Song 2", "MusicPlayer.Artist": "Artist 2"})
+        self.tick()
+        self.assertEqual(self.window_texts("upper")[1], "Song 2")
+        self.assertIn("2 of", self.window_texts("lower")[-1])  # not at the same moment
+        for _ in range(playback_screen.QUIET_SECONDS):
+            self.tick()
+        self.assertEqual(self.window_texts("lower")[:2], ["[B]THE ARTIST[/B]", "Artist 2"])
+        self.assertIn("1 of", self.window_texts("lower")[-1])
+
+    def test_a_sentence_too_long_for_a_part_goes_on_in_the_next(self):
+        sentence = "The line-up consisted of " + ", ".join(f"member {n} (keyboards)" for n in range(30)) + "."
+        parts = playback_screen.chunks(sentence, 4)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(" ".join(parts), sentence)  # nothing cut off
+        self.assertTrue(all(playback_screen.lines_needed(part) <= 4 for part in parts))
+
+    def test_the_same_artist_goes_on_where_it_was(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.next_lower()
+        self.assertIn("2 of", self.window_texts("lower")[-1])
+        kodi.go_to(1)
+        kodi.info_labels["MusicPlayer.Title"] = "Song 2"  # the same artist
+        self.tick()
+        for _ in range(playback_screen.QUIET_SECONDS):
+            self.tick()
+        self.assertIn("2 of", self.window_texts("lower")[-1])
+
+    def test_without_descriptions_a_new_song_leaves_the_window_below_alone(self):
+        kodi.info_labels.update({"MusicPlayer.Property(Artist_Description)": "",
+                                 "MusicPlayer.Property(Album_Description)": ""})
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        shown = self.screen.lower.shown_ts
+        kodi.go_to(1)
+        self.tick()
+        for _ in range(playback_screen.QUIET_SECONDS + 1):
+            self.tick()
+        self.assertEqual(self.screen.lower.shown_ts, shown)
+
+
+class LayoutTest(SourceTestCase):
+    def test_both_windows_stay_in_their_column_and_on_the_screen(self):
+        long = playback_screen.page("source", "On air", "A very long station name that needs two lines or more",
+                                    "word " * 200, "Picked song: X", image="cover.jpg")
+        left, right = 1920 - playback_screen.MARGIN - playback_screen.COLUMN_WIDTH, 1920 - playback_screen.MARGIN
+        for which in ("upper", "lower"):
+            specs = playback_screen.window_layout(1920, which, long, 0, 5, "cover.jpg")
+            card = specs[0]
+            for spec in specs:
+                self.assertGreaterEqual(spec["x"], left)
+                self.assertLessEqual(spec["x"] + spec["w"], right)
+                self.assertLessEqual(spec["y"] + spec["h"], card["y"] + card["h"], spec)
+            self.assertLessEqual(card["y"] + card["h"], 1080)
+
+    def test_shorten_and_fit_lines(self):
+        self.assertEqual(playback_screen.shorten("One two three. Four five six.", 20), "One two three.")
+        self.assertEqual(playback_screen.shorten("alpha beta gamma delta epsilon", 18), "alpha beta gamma …")
+        self.assertEqual(playback_screen.shorten("  short\n text ", 50), "short text")
+        self.assertEqual(playback_screen.fit_lines("a\nb\nc\nd", 2), "a\nb")
+        fitted = playback_screen.fit_lines("word " * 100, 2)
+        self.assertLessEqual(len(fitted), 2 * playback_screen.BODY_CHARS + 2)  # with " …"

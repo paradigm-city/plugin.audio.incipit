@@ -504,6 +504,88 @@ suggests artists and albums that would fit the mix's or station's criteria but a
   up in the library (after Kodi's library scan) is marked so. With everything kept, the screen needs no key to keep
   one.
 - Cover art from the Cover Art Archive, shown, not stored in the add-on.
+- The look (the listener's wish, 2026-11-05): modern and engaging, like a news feed or a well-made blog.
+
+Prototype, 2026-11-05, on `feature/playback-screen` (`playback_screen.py`, run by the service's tick): a feed down
+the right side of the full-screen music screen, below the skin's clock. One story in front in a large card (a
+picture, a kicker in the skin's highlight colour, a headline, a few lines, when), the two shown before it as small
+cards below; a new song brings "Now playing" to the front, then the stories rotate every 45 s. Stories so far: now
+playing, the station ("On air": its name, intent and picked song) or the mix (its name, intent and facts), the
+latest on the station or mix, up next. Only while a station or a mix plays, and only on that screen.
+Tested in Kodi with Arctic Fuse 3: the feed shows, rotates, leaves with the screen and comes back with it, and goes
+when the service stops; keys work as always. Learned on the way:
+
+- The controls are laid onto Kodi's window (`Window(12006).addControls`), not a dialog, so they take no keys.
+- Kodi removes such controls only through the Window object that added them; removed through another one, they
+  stayed on the screen. And they outlive the service that added them: the service removes them when it stops, but
+  if it is killed they stay until Kodi restarts.
+- `ControlImage` takes no `colorDiffuse=None` ("argument 7 must be str").
+- Fonts are the skin's (font10 to font45); how many characters fit a line differs between skins (TITLE_CHARS,
+  BODY_CHARS are measured on Arctic Fuse), and a text box doesn't clip: a longer text runs over the next one.
+
+The listener's look at it, 2026-11-05: the place (upper right), the dark, slightly transparent cards fit and keep
+clear of the skin's info and seek bar. Changed after it: the stories rotate every 20 s while testing (a setting
+later, I36's open pace); a new song brings every card up to date, the small ones too; and the checks' judgement is
+harvested (the listener's wish): "Why this song" (Character's description of the song's album or track, what it shares
+with the station's or mix's profile and where it lies apart, in the dimensions' words; whether it passed the
+station's checks, with Character's and Intent's settings), "The station's sound" or "The mix's sound" (the profile
+in words) and "Turned down" (a song the last check turned down, with Intent's or Character's reason). Intent keeps
+no verdict for a song that fits (only reasons for borderline and outliers), so "Why this song" can only say that it
+passed.
+
+Next: the window properties for skins, the context and suggestions from Claude, a setting to turn it off (and one
+for the pace), and how it looks in Estuary.
+
+Two windows instead of a feed (the listener, 2026-11-06). "Rotating" meant one window whose content changes in
+turn, not cards moving down. And nothing about what the listener will not hear: no songs the checks turned down or
+took out (the "Turned down" story goes). The concept:
+
+- Upper window, "On air": what is played, in turns: the song (cover, title, artist, album, year); why it is here
+  (the AI's description of it, what it shares with the station's or mix's profile, that it passed the checks); the
+  station or mix (name, collage, intent); its sound (the profile in words); what comes next. A new song starts it
+  again with the song.
+- Lower window, "Context": beyond what is played, in turns, at its own slower pace: the cultural background, the
+  era and the scene of the music (written by Claude, kept per station or mix, and per artist where it can be
+  shared); how the station came about and moves (picked song, drift); its refills: from which song, how many
+  songs added, which (what will be heard, not what was left out).
+- The two never change at the same moment; each change is a fade within the window, with a small marker of the
+  turn (dots). Open: where the suggestions go (they are music not in the library, not played, but meant to be heard
+  later), and the pace of each window.
+
+The listener's answers (2026-11-06): the suggestions go in the window below, and into a Suggestions folder, which
+needs a workflow of its own (what gets there and how, how it is processed, how the listener edits it); pages turn
+every 15 s above and every 60 s below (settings later); the context notes are written when the screen is first
+shown for a station or mix, the cheaper way. Built the same day: the two windows, a page at a time with dots (drawn
+as pictures, `tools/make_dot.py`, tinted: the listener's wish, as characters they need a font that has them), fixed
+heights so the one below stays put, never both changing within 5 s; the window above starts again with each song;
+the window below shows Claude's notes (background, era, scene: one request per station or mix, in a thread of its
+own, kept in `playback_context.json`; a favourite station keeps its notes), the station's journey (picked song,
+drift) and its last refill (what was added), a mix's story. "Turned down" is gone.
+
+The window below also shows the artist's and the album's description from Kodi's library (the listener, 2026-11-07;
+`MusicPlayer.Property(Artist_Description)` and `Album_Description`), first among its pages. A long one comes in parts
+that fit the window, split at its paragraphs (short ones share a part; a long paragraph at its sentences, a long
+sentence at a word: nothing is cut off), each part a page ("From Kodi's library · 2 of 5"). A new artist turns the
+window to its description, a few seconds after the window above changed; the same artist's next song goes on where
+it was. Depeche Mode's description in this library (3,676 characters) makes 22 parts, 22 minutes at a page a minute.
+
+Suggestions workflow, a draft to settle with the listener:
+
+1. What gets there: Claude proposes artists and albums for a station or mix, "would fit" or "could fit", each with
+   why (perhaps in the same request as the context notes). Each is checked: not in Kodi's library (artist and album,
+   compared as the artist rule compares them), found in MusicBrainz (else dropped: nothing invented), not suggested
+   before (whatever became of it).
+2. Shown: one at a time among the pages below, with its cover from the Cover Art Archive. Every suggestion shown is
+   kept; one never shown is not.
+3. Kept: artist, album, year, the MusicBrainz ids, would or could fit, why, the station or mix it came from (name,
+   seed), when it was shown, and its state.
+4. Processed in a Suggestions folder: "New" (not looked at yet), "Wanted" (the listener's list), "In the library"
+   (found by Kodi's library scan later, with the date; a station can start from it), "Not for me" (kept so it
+   doesn't come again; hidden unless asked for). In the context menu: want it, not for me, play the station or mix
+   it came from, information (why, where from, the MusicBrainz page).
+5. Edited by the listener: their verdicts teach the next requests (what was wanted and what was not for them,
+   passed to Claude as examples), and a list of the wanted ones can be exported (a text file) for buying or
+   streaming elsewhere.
 
 ### Housekeeping
 

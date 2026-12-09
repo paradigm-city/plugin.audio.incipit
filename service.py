@@ -26,6 +26,7 @@ import xbmcvfs
 
 import logs
 from logs import ADDON_ID, log_ai, log_checks, log_discovery, log_general, log_mixing, log_radio
+from playback_screen import PlaybackScreen
 
 
 ADDON = xbmcaddon.Addon()
@@ -3738,6 +3739,7 @@ class ServiceMonitor(xbmc.Monitor):
 def main() -> None:
     monitor = ServiceMonitor()
     playback_monitor = DiscoveryPlaybackMonitor()
+    playback_screen = PlaybackScreen(load_plugin_module)
     last_run_ts = 0
     last_metadata_refresh_ts = 0
     song_cache: list[dict] = []
@@ -3794,6 +3796,11 @@ def main() -> None:
             log_general(f"Following the playback on the first screen failed: {exc}", xbmc.LOGERROR)
 
         try:
+            playback_screen.tick()
+        except Exception as exc:
+            log_general(f"Playback screen tick failed: {exc}", xbmc.LOGERROR)
+
+        try:
             run_mix_assist_tick()
         except Exception as exc:
             log_ai(f"the checks tick failed: {exc}", xbmc.LOGERROR)
@@ -3833,6 +3840,11 @@ def main() -> None:
         end_recent_mix(load_plugin_module(), "kodi_exit")
     except Exception as exc:
         log_mixing(f"Recent mixes: could not keep the playing mix at Kodi's end: {exc}", xbmc.LOGWARNING)
+
+    try:
+        playback_screen.remove()
+    except Exception:
+        pass
 
     try:
         state = load_discovery_state()

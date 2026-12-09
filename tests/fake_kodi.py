@@ -264,6 +264,8 @@ class KodiState:
         self.windows = []  # windows shown with doModal()
         self.window_error = ""  # set: a window can't be created (its XML is broken)
         self.window_properties = {}  # window id -> {property: value}, set with xbmcgui.Window(id).setProperty()
+        self.window_controls = {}  # window id -> controls added with xbmcgui.Window(id).addControls()
+        self.window_size = (1920, 1080)
         self.player = PlayerState()
         self.sleeps = 0
         self.abort_after_waits = 1
@@ -652,10 +654,30 @@ class DialogProgressBG:
 
 
 class Window:
-    """One of Kodi's windows, by id; only its properties."""
+    """One of Kodi's windows, by id: its properties and the controls an add-on laid onto it."""
 
     def __init__(self, existingWindowId=-1):
         self.properties = kodi.window_properties.setdefault(existingWindowId, {})
+        self.controls = kodi.window_controls.setdefault(existingWindowId, [])
+
+    def getWidth(self):
+        return kodi.window_size[0]
+
+    def getHeight(self):
+        return kodi.window_size[1]
+
+    def addControls(self, controls):
+        for control in controls:
+            control.window = self
+        self.controls.extend(controls)
+
+    def removeControls(self, controls):
+        # As Kodi: only the Window object that added a control removes it (another one for the same window left them
+        # on the screen in the playback screen's first test).
+        for control in controls:
+            if control not in self.controls or getattr(control, "window", None) is not self:
+                raise RuntimeError("Control does not exist in window")
+            self.controls.remove(control)
 
     def setProperty(self, key, value):
         self.properties[key] = value
@@ -665,6 +687,38 @@ class Window:
 
     def clearProperty(self, key):
         self.properties.pop(key, None)
+
+
+class Control:
+    """A control made in Python (ControlImage, ControlLabel, ControlTextBox): what it was made with, and what was set."""
+
+    def __init__(self, x, y, width, height, *args, **kwargs):
+        self.rect, self.args, self.kwargs = (x, y, width, height), args, kwargs
+        self.text, self.animations, self.visible = "", [], True
+
+    def setText(self, text):
+        self.text = text
+
+    def setAnimations(self, animations):
+        self.animations = list(animations)
+
+    def setVisible(self, visible):
+        self.visible = visible
+
+
+class ControlImage(Control):
+    def __init__(self, x, y, width, height, filename, aspectRatio=0, colorDiffuse=""):
+        if not isinstance(colorDiffuse, str):  # as Kodi: "argument 7 must be str, not None"
+            raise TypeError(f"argument 7 must be str, not {type(colorDiffuse).__name__}")
+        super().__init__(x, y, width, height, filename, aspectRatio=aspectRatio, colorDiffuse=colorDiffuse)
+
+
+class ControlLabel(Control):
+    pass
+
+
+class ControlTextBox(Control):
+    pass
 
 
 class WindowXMLDialog:
@@ -831,6 +885,7 @@ def install():
     xbmcgui = types.ModuleType("xbmcgui")
     xbmcgui.ListItem, xbmcgui.Dialog, xbmcgui.DialogProgressBG = ListItem, Dialog, DialogProgressBG
     xbmcgui.Window, xbmcgui.WindowXMLDialog = Window, WindowXMLDialog
+    xbmcgui.ControlImage, xbmcgui.ControlLabel, xbmcgui.ControlTextBox = ControlImage, ControlLabel, ControlTextBox
     xbmcgui.NOTIFICATION_INFO = NOTIFICATION_INFO
     xbmcgui.NOTIFICATION_WARNING = NOTIFICATION_WARNING
     xbmcgui.NOTIFICATION_ERROR = NOTIFICATION_ERROR
