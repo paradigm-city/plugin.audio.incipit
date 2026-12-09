@@ -8,9 +8,25 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-08
 
 ## Open
+
+### F69 · Kodi crashes or its Python stops when its music library scan ends and the analysis starts
+
+Found on 2026-12-08 by the listener ("the plugin does not load"), on `fix/keyboard-shortcuts`. Kodi's music library scan at its start ended at 22:04:50 ("My Music: Scanning for music info using worker thread, operation took 24s"); 0.1 s later the service started the sound engine's analysis (`service.run_library_update_tick`, "after Kodi's library scan"). From then on no Python of any add-on ran until Kodi was closed at 22:07:56: "Start Incipit radio" from the context menu (22:05:32), the first screen (`GetDirectory(plugin://plugin.audio.incipit/) failed` at 22:07:07, without a Python error), Artist Slideshow (asked for at 22:06:12). All of them ran at once in the 0.1 s before "Stopping the application...", and the station started while Kodi was closing. The analysis itself had ended at 22:05:03 (nothing to do: 157,204 songs unchanged).
+
+The session before (21:49) ended the same way, with a crash: the scan ended at 21:51:24.4, Kodi crashed in the same second (`kodi_crashlog-…-20261208-215124.dmp`), and the service's "analysis started" line came 1 s later. The crash dump shows an access violation in `kodi.exe+0xef2a30` (reading 0xffffffffffffffff) on a thread without Python. Two older dumps crashed at exactly the same address, on 2026-11-29 at 23:42:07 and 23:44:39, and both times the sound engine's `analysis.log` shows an analysis started within seconds (23:41:58 listed 26 new songs, so after a scan; 23:44:51 after Kodi's next start). The 10 other dumps since October crashed elsewhere. The scheduled analyses (every 8 hours, e.g. 06:33 and 14:33 the same day) caused nothing.
+
+So the trouble comes at the end of Kodi's scan, when the analysis starts. The crash came before the analysis process could read anything (its list of songs was logged 23 s later), so it is not the reading of Kodi's music database by itself. Whether Kodi's scan end alone does it (another add-on reacting to it) or the analysis start right then (a new process, Kodi still writing its music database), the logs don't tell. Not caused by the mix keys or the context entries (F67, F68, I56, I57): the plugin's code never got to run.
+
+Not fixed. A fix: start the analysis some minutes after Kodi's scan, when Kodi is idle (`service.soundprint_analysis_due`). That also tells the two causes apart: if Kodi still crashes when the scan ends, the analysis isn't to blame. Until then, turning off "Analyse new songs by itself" (Settings > Advanced, `soundprint_auto_analyse`) avoids the start after the scan.
+
+### F70 · The keymap names a key Kodi doesn't know ("del")
+
+Found on 2026-12-08 in kodi.log: "Keyboard Translator: Can't find button del", twice each time the keymap is loaded. The keymap (`MUSICIP_KEYMAP_CONTENT` in `main.py` and `service.py`, `resources/keymaps/incipit_mix_editing.xml`) binds both `<delete>` and `<del>`; Kodi knows only `delete`. Harmless (the Del key works through `<delete>`), but it puts errors in the log. Since 62345e8.
+
+Not fixed. A fix: drop the `<del>` lines.
 
 ### F17 · A Radio test failed once
 
@@ -47,6 +63,49 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F67 · The mix keys take Del (and "m") away from Kodi in its music windows
+
+Found on 2026-12-08 when the listener asked to check the keyboard shortcuts ("the Del key should only work as
+'remove from mix' when acting on an actual mix"). The keymap the add-on installs (`MUSICIP_KEYMAP_CONTENT`, in
+`special://profile/keymaps/incipit_mix_editing.xml`) binds Del, "m", "l" and "i" in Kodi's Music window (10502, all
+library and add-on lists) and in the Now playing playlist (`MusicPlaylist`, 10500). A key in a user keymap replaces
+Kodi's own binding for that window, and the handlers (`run_selected_mix_keyboard_action`) only act on a mix track of
+the add-on's own listing (`MusicIP.MixAction.*`); everywhere else they show "No 'Remove from mix' action is
+available for the selected item." and do nothing else:
+
+- **Del in the Now playing playlist** no longer removes the entry: Kodi binds it there to `Delete` (system
+  `keyboard.xml`, `<MusicPlaylist>`). The playlist's entries never carry the add-on's properties
+  (`build_mix_playlist_item` sets none, and `remove_track` refuses outside the add-on's lists,
+  `ensure_remove_allowed_from_addon_container`), so even a song of the playing mix can't be removed with Del there.
+- **"m" in the Music window** no longer opens Kodi's menu (global `<m>Menu</m>`).
+- Del and "l" elsewhere in the Music window: Kodi binds nothing there, but every press shows the warning.
+- "i" is fine: without an add-on information of its own it passes on to Kodi (`Action(Info)`).
+
+What the listener wants: Del removes from the mix in a mix's listing (quick editing), and in the Now playing
+playlist when the selected song belongs to the playing mix; everywhere else Kodi's own key.
+
+Fixed in 675bab4 (2026-12-08): a key that finds nothing of the add-on's own does what Kodi's keymap has it do in the
+window (`MIX_KEYS`: `Action(Delete)` in the playlist, `Action(Menu)` for "m" in both windows; Del elsewhere in the
+Music window and "l" do nothing), without a warning, and the Mixing log says so. In the Now playing playlist, Del
+on a song of the playing mix (`playing_mix_cache_path`; an entry Kodi queued from a mix's listing counts by its
+song) removes it from the mix, with its history, and runs Kodi's `Delete`, so the entry goes too (Kodi keeps the
+entry that plays: that song plays to its end). "m" and "l" in the playlist stay Kodi's (roadmap I59, I62).
+
+**Test:** `test_main_plugin_routes.KeyboardShortcutTest`, `test_main_plugin_routes.PlaylistDeleteTest`
+
+### F68 · The keymap names two windows Kodi doesn't know
+
+Found on 2026-12-08 in kodi.log: at every start Kodi logs "Window Translator: Can't find window MyMusicNav" and
+"... MusicFiles" (twice each, for `special://masterprofile` and `special://profile`). Both are names of older Kodi
+versions; their sections in the keymap are ignored. The other two sections (`window10502`, `MusicPlaylist`) cover
+the same windows, so nothing is lost but the log noise.
+
+Fixed in 675bab4 (2026-12-08): both sections are gone from the keymap (`MUSICIP_KEYMAP_CONTENT` in main.py and
+service.py, and the shipped `resources/keymaps/incipit_mix_editing.xml`); the add-on installs the new keymap at its
+next call, as it does whenever the keymap changes.
+
+**Test:** `test_main_plugin_routes.KeyboardShortcutTest.test_the_keymap_names_only_windows_kodi_knows`
 
 ### F62 · A station plays its picked song again in other editions
 

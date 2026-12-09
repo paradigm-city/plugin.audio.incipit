@@ -16,7 +16,7 @@ While scanning, the Radio screen offers:
 
 ## Starting from any song
 
-**Start Incipit radio** in the context menu of a library song (next to **Create Incipit mix**) starts a station with that song as seed, without scanning. It replaces any Discovery or radio playback, and the library view stays where it is. The Radio mode screen then offers **Scan again** and **Stop radio** as usual.
+**Start Incipit radio** in Kodi's context menu of a song (next to **Create Incipit mix**) starts a station with that song as seed, without scanning. Since 2026-12-08 on any song Kodi shows (the library's, a mix's, a Now playing entry, an audio file outside the library; roadmap I56), and on an album, an artist or a genre, whose song most typical by sound is the seed (roadmap I57; see concept_overview.md, *Kodi's context menu and keys*). It replaces any Discovery or radio playback, and the library view stays where it is. The Radio mode screen then offers **Scan again** and **Stop radio** as usual.
 
 ## Playing
 

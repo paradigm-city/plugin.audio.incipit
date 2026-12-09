@@ -40,6 +40,7 @@ GitHub Actions runs them on every push and pull request (`.github/workflows/test
 | `test_shared_helpers.py` | helpers duplicated in `main.py` and `service.py` behave the same |
 | `test_context_mix.py` | the "Create Incipit mix" library context menu entry |
 | `test_context_radio.py` | the "Start Incipit radio" library context menu entry |
+| `test_context_everywhere.py` | both context menu entries on every song and on albums, artists and genres (the most typical song as seed) |
 | `test_findings.py` | `docs/findings.md` lists exactly the known-issue tests that still fail |
 
 ### Known issues

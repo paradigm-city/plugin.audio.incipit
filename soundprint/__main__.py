@@ -8,6 +8,7 @@
   stop          ask a running analysis to stop
   status        the running or last analysis, as JSON
   neighbours    the songs nearest to a seed by sound, as JSON (with artist and title from Kodi's library)
+  typical       the song most typical of a list of songs by sound (an album's, an artist's), as JSON
   failures      the files that could not be read
 
 The data folder defaults to Kodi's addon_data/plugin.audio.incipit/soundprint; the model lives in its "model"
@@ -72,6 +73,8 @@ def arguments(argv=None) -> argparse.Namespace:
     near.add_argument("--leave-out", help="a file with one path per line: songs to leave out (a station's songs)")
     near.add_argument("--years", help="only songs of these years, as 1975-1979 (an Epoch station's time; widened "
                                       "while it holds too few songs)")
+    most_typical = commands.add_parser("typical")
+    most_typical.add_argument("list", help="a file with one path per line: the songs (an album's, an artist's)")
     commands.add_parser("failures")
     args = parser.parse_args(argv)
     args.data = args.data or os.path.join(args.userdata, "addon_data", ADDON_ID, "soundprint")
@@ -185,6 +188,26 @@ def neighbours(args) -> int:
     return 0 if found else 1
 
 
+def typical(args) -> int:
+    """The song nearest the centre of the listed songs' sound prints (soundprint.neighbours.typical)."""
+    import time
+
+    from soundprint import songs
+    from soundprint.neighbours import typical as most_typical
+    from soundprint.store import Store
+
+    started = time.perf_counter()
+    listed = songs.from_list(args.list)
+    store = Store(args.data)
+    try:
+        path, similarity, analysed = most_typical(store, listed)
+    finally:
+        store.close()
+    print(json.dumps({"seed": path, "similarity": round(similarity, 4), "analysed": analysed, "listed": len(listed),
+                      "seconds": round(time.perf_counter() - started, 2)}, ensure_ascii=False))
+    return 0 if path else 1
+
+
 def main(argv=None) -> int:
     args = arguments(argv)
     if args.command == "setup":
@@ -210,6 +233,8 @@ def main(argv=None) -> int:
         return 0
     if args.command == "neighbours":
         return neighbours(args)
+    if args.command == "typical":
+        return typical(args)
     if args.command == "failures":
         from soundprint.store import Store
 

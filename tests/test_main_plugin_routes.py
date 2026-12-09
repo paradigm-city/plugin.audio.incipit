@@ -5,8 +5,10 @@ import runpy
 import sys
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 
+import fake_kodi
 from fake_kodi import ADDON_DIR, kodi
 from support import HANDLE, PLUGIN_URL, KodiTestCase, SourceTestCase, main, plugin_query
 
@@ -328,7 +330,7 @@ class MixInfoTest(KodiTestCase):
         self.assertEqual(kodi.dialogs("textviewer"), [])
 
     def test_the_info_key_is_in_the_keymap(self):
-        for section in ("MyMusicNav", "window10502", "MusicPlaylist", "MusicFiles"):
+        for section in ("window10502", "MusicPlaylist"):
             block = main.MUSICIP_KEYMAP_CONTENT.split(f"<{section}>")[1].split(f"</{section}>")[0]
             self.assertIn("<i>RunPlugin(plugin://plugin.audio.incipit/?action=keyboard_info)</i>", block)
             self.assertIn("<info>RunPlugin(plugin://plugin.audio.incipit/?action=keyboard_info)</info>", block)
@@ -650,17 +652,83 @@ class FolderEntriesTest(SourceTestCase):
         self.assertEqual(without_listing, [])
 
 
+def key_builtins():
+    """What a key ran in Kodi, without the keymap's installation on the add-on's first call."""
+    return [command for command in kodi.builtins if command != "ReloadKeymaps"]
+
+
 class KeyboardShortcutTest(KodiTestCase):
     def test_runs_the_selected_items_action(self):
         kodi.info_labels["ListItem.Property(MusicIP.MixAction.Remove)"] = "RunPlugin(plugin://plugin.audio.incipit/?action=remove_track)"
         self.run_plugin(action="keyboard_remove_from_mix")
         self.assertEqual(kodi.builtins[-1], "RunPlugin(plugin://plugin.audio.incipit/?action=remove_track)")
 
-    def test_no_action_for_selection(self):
-        for action, label in (("keyboard_more_like_this", "More like this"), ("keyboard_less_like_this", "Less like this")):
-            with self.subTest(action=action):
+    def test_no_mix_song_passes_the_key_on_to_kodi(self):
+        """F67: away from a mix's songs a key does what Kodi's own keymap has it do in the window, silently."""
+        kodi.settings["log_mixing"] = "true"
+        cases = (("keyboard_remove_from_mix", "musicplaylist", ["Action(Delete)"]),
+                 ("keyboard_remove_from_mix", "music", []),  # Kodi binds Del to nothing there
+                 ("keyboard_more_like_this", "music", ["Action(Menu)"]),
+                 ("keyboard_more_like_this", "musicplaylist", ["Action(Menu)"]),
+                 ("keyboard_less_like_this", "music", []),
+                 ("keyboard_less_like_this", "musicplaylist", []))
+        for action, window, builtins in cases:
+            with self.subTest(action=action, window=window):
+                kodi.builtins.clear()
+                kodi.notifications.clear()
+                kodi.conditions = {f"Window.IsActive({window})": True}
                 self.run_plugin(action=action)
-                self.assertNotified(f"No '{label}' action is available for the selected item.")
+                self.assertEqual(key_builtins(), builtins)
+                self.assertEqual(kodi.notifications, [])
+        self.assertIn("passed on to Kodi (Delete)", kodi.log_text())
+
+    def test_the_keymap_names_only_windows_kodi_knows(self):
+        """F68: MyMusicNav and MusicFiles are names of older Kodi versions; Kodi logs an error for each."""
+        root = ET.fromstring(main.MUSICIP_KEYMAP_CONTENT)
+        self.assertEqual([section.tag for section in root], ["window10502", "MusicPlaylist"])
+
+
+class PlaylistDeleteTest(SourceTestCase):
+    """F67: Del in Kodi's Now playing playlist on a song of the playing mix removes it from the mix too."""
+
+    SONGS = [f"D:\\music\\Artist {n}\\{n:02d} Song {n}.mp3" for n in range(1, 7)]
+
+    def setUp(self):
+        super().setUp()
+        kodi.settings["log_mixing"] = "true"
+        for n, song in enumerate(self.SONGS, start=1):
+            kodi.library.add_song(song, title=f"Song {n}", artist=f"Artist {n}")
+        self.cache_path = self.save_mix(self.SONGS)
+        main.play_tracks_as_music_playlist(self.SONGS)
+        kodi.conditions = {"Window.IsActive(musicplaylist)": True}
+        kodi.builtins.clear()
+
+    def press_del_on(self, file):
+        kodi.info_labels["ListItem.FileNameAndPath"] = file
+        self.run_plugin(action="keyboard_remove_from_mix")
+
+    def test_a_song_of_the_playing_mix_leaves_the_mix_and_the_playlist(self):
+        self.press_del_on(self.SONGS[3])
+        self.assertNotIn(self.SONGS[3], main.load_mix_by_cache_path(self.cache_path))
+        self.assertEqual(key_builtins(), ["Action(Delete)"])  # Kodi removes the entry
+        self.assertNotified("Removed from")
+        self.assertIn("You removed", main.build_mix_history_text(main.get_saved_mix_metadata(self.cache_path)))
+        self.assertIn("in the Now playing playlist", kodi.log_text())
+
+    def test_an_entry_kodi_queued_from_the_mix_listing(self):
+        self.press_del_on(main.addon_url(action="play_track", path=self.SONGS[2]))
+        self.assertNotIn(self.SONGS[2], main.load_mix_by_cache_path(self.cache_path))
+
+    def test_another_song_is_only_removed_from_the_playlist(self):
+        self.press_del_on("D:\\music\\Other\\other.mp3")
+        self.assertEqual(main.load_mix_by_cache_path(self.cache_path), self.SONGS)
+        self.assertEqual(key_builtins(), ["Action(Delete)"])
+
+    def test_without_a_playing_mix_kodi_removes_the_entry(self):
+        fake_kodi.Player().stop()
+        self.press_del_on(self.SONGS[3])
+        self.assertEqual(main.load_mix_by_cache_path(self.cache_path), self.SONGS)
+        self.assertEqual(key_builtins(), ["Action(Delete)"])
 
 
 if __name__ == "__main__":

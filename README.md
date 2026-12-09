@@ -6,7 +6,8 @@ Kodi music add-on that can create a mix from the currently playing audio track o
 
 - Listed under **Music add-ons**
 - Can use the **currently playing audio** as the seed song
-- Can open **Create Incipit mix** from the **context menu of library songs**
+- **Create Incipit mix** and **Start Incipit radio** in Kodi's **context menu of any song**, and of an **album, artist or genre** (from its song most typical by sound)
+- Keys for quick mix editing: **Del** (remove from mix, also in Now playing for a song of the playing mix), **m** (more like this), **l** (less like this); elsewhere they stay Kodi's
 - Playlist size is configurable in add-on settings
 - Shows a folder view with one entry per returned track so the user can play a single song
 - Includes **Refresh mix** in the context menu to request a new mix for the same seed

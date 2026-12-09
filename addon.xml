@@ -17,11 +17,11 @@
     <menu id="kodi.core.main">
       <item library="context_mix.py">
         <label>Create Incipit mix</label>
-        <visible>String.IsEqual(ListItem.DBTYPE,song)</visible>
+        <visible>String.IsEqual(ListItem.DBTYPE,song) | String.IsEqual(ListItem.DBTYPE,album) | String.IsEqual(ListItem.DBTYPE,artist) | String.IsEqual(ListItem.DBTYPE,genre) | [!ListItem.IsFolder + [Window.IsActive(music) | Window.IsActive(musicplaylist)] + [String.IsEqual(ListItem.FileExtension,mp3) | String.IsEqual(ListItem.FileExtension,flac) | String.IsEqual(ListItem.FileExtension,ogg) | String.IsEqual(ListItem.FileExtension,oga) | String.IsEqual(ListItem.FileExtension,opus) | String.IsEqual(ListItem.FileExtension,m4a) | String.IsEqual(ListItem.FileExtension,aac) | String.IsEqual(ListItem.FileExtension,wav) | String.IsEqual(ListItem.FileExtension,wma) | String.IsEqual(ListItem.FileExtension,ape) | String.IsEqual(ListItem.FileExtension,wv) | String.IsEqual(ListItem.FileExtension,aif) | String.IsEqual(ListItem.FileExtension,aiff) | String.IsEqual(ListItem.FileExtension,mpc) | String.IsEqual(ListItem.FileExtension,dsf)]]</visible>
       </item>
       <item library="context_radio.py">
         <label>Start Incipit radio</label>
-        <visible>String.IsEqual(ListItem.DBTYPE,song)</visible>
+        <visible>String.IsEqual(ListItem.DBTYPE,song) | String.IsEqual(ListItem.DBTYPE,album) | String.IsEqual(ListItem.DBTYPE,artist) | String.IsEqual(ListItem.DBTYPE,genre) | [!ListItem.IsFolder + [Window.IsActive(music) | Window.IsActive(musicplaylist)] + [String.IsEqual(ListItem.FileExtension,mp3) | String.IsEqual(ListItem.FileExtension,flac) | String.IsEqual(ListItem.FileExtension,ogg) | String.IsEqual(ListItem.FileExtension,oga) | String.IsEqual(ListItem.FileExtension,opus) | String.IsEqual(ListItem.FileExtension,m4a) | String.IsEqual(ListItem.FileExtension,aac) | String.IsEqual(ListItem.FileExtension,wav) | String.IsEqual(ListItem.FileExtension,wma) | String.IsEqual(ListItem.FileExtension,ape) | String.IsEqual(ListItem.FileExtension,wv) | String.IsEqual(ListItem.FileExtension,aif) | String.IsEqual(ListItem.FileExtension,aiff) | String.IsEqual(ListItem.FileExtension,mpc) | String.IsEqual(ListItem.FileExtension,dsf)]]</visible>
       </item>
     </menu>
   </extension>
