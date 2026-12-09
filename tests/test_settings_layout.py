@@ -102,6 +102,37 @@ class ExcerptStepsTest(KodiTestCase):
         self.assertIn("discovery_excerpt_seconds '20' -> 21", kodi.log_text())
 
 
+class VaryOpenerToggleTest(KodiTestCase):
+    def test_an_off_saved_as_the_old_toggle_stays_off(self):  # F63
+        MigrationTest.stored(self, radio_vary_opener=("false", False))
+        kodi.settings["radio_vary_opener"] = "1"  # what Kodi makes of it: its default, Narrow
+        self.assertEqual(service.migrate_vary_opener(), {"radio_vary_opener": "0"})
+        self.assertEqual(kodi.settings["radio_vary_opener"], "0")
+        self.assertEqual((main.station_opener_level(), main.station_opener_count()), (0, 0))
+        self.assertIn("Radio's \"Vary a favourite's first song\" was the old toggle ('false'); now Off (0), so Kodi "
+                      "reads it again (F63).", kodi.log_text())
+
+    def test_an_on_saved_as_the_old_toggle_is_narrow(self):
+        MigrationTest.stored(self, radio_vary_opener=("true", True))
+        self.assertEqual(service.migrate_vary_opener(), {"radio_vary_opener": "1"})
+        self.assertEqual(main.station_opener_level(), 1)
+        self.assertIn("('true', Kodi's default); now Narrow (1)", kodi.log_text())
+
+    def test_a_value_of_the_list_is_left_alone(self):
+        for value in ("0", "1", "2", ""):
+            with self.subTest(value=value):
+                MigrationTest.stored(self, radio_vary_opener=(value, False))
+                kodi.settings["radio_vary_opener"] = value
+                self.assertEqual(service.migrate_vary_opener(), {})
+                self.assertEqual(kodi.settings["radio_vary_opener"], value)
+
+    def test_the_service_migrates_it_at_its_start(self):
+        with open(os.path.join(ADDON_DIR, "service.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        start = source[source.index("def main() -> None:"):]
+        self.assertLess(start.index("migrate_vary_opener()"), start.index("log_general("))
+
+
 class MigrationTest(KodiTestCase):
     def stored(self, **values):
         """The add-on's stored settings.xml as Kodi writes it: (value, Kodi's default) per setting."""

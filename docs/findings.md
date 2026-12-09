@@ -107,6 +107,14 @@ next call, as it does whenever the keymap changes.
 
 **Test:** `test_main_plugin_routes.KeyboardShortcutTest.test_the_keymap_names_only_windows_kodi_knows`
 
+### F63 · Radio's "Vary a favourite's first song" loses an Off saved as the old toggle
+
+Found on 2026-11-29 while checking the refills of favourite 28 ("Spliff - Deja Vu"). Since 631481b (2026-11-29) `radio_vary_opener` is a list (0 Off, 1 Narrow, 2 Broad) instead of a toggle. The listener's add-on settings still hold the toggle's `false`, which Kodi can't read as a number: it logs `failed to load value "false" for setting radio_vary_opener` (and `unable to read value of setting`) at every settings read, from the plugin and the service alike, and uses the default, Narrow. `main.station_opener_level` would read `false` as Off, but Kodi never hands it over. So Radio's value is Narrow instead of the listener's Off: a favourite saved now takes Narrow, and a favourite without its own value (saved before I49) varies its first song. Favourites with their own value are not affected (favourite 28 is Off, its own since 18:58).
+
+Fixed in 165b5e2 (2026-11-29): at its start the service rewrites a `true` or `false` of `radio_vary_opener` that Kodi stored as the list's value, `false` as 0 (Off) and `true` as 1 (Narrow, the 2 songs it opened with until then), and logs it (`service.migrate_vary_opener`, like the excerpt steps' migration; a number is left alone, so it runs once in effect). Kodi reads the setting again and the warnings stop. A `true` that is Kodi's default may stay in the file until Kodi saves the settings next (Narrow is the default anyway).
+
+**Test:** `test_settings_layout.VaryOpenerToggleTest.test_an_off_saved_as_the_old_toggle_stays_off`
+
 ### F62 · A station plays its picked song again in other editions
 
 Seen by the listener on 2026-11-23 (favourite 29, "Cheeky Cockney New Wave", picked song Ian Dury "Wake Up and Make Love With Me" from a compilation). The library holds the same recording on several albums (the compilation, *New Boots and Panties*, *Jukebox Dury*). A station knows its songs by path (`normalize_track_identity`), so the other editions count as other songs: the sound engine finds them as the picked song's nearest neighbours, and the start check chose both ("fits: the seed song, original album version"), so they played one after the other right after the opener (the listener took the second one out). The favourite's earlier start had opened with one of them too (I49's "a song near it" was the picked song again, from another album). The sound engine can tell the same recording already (`years.same_recordings`: cosine ≥ 0.993, used to give undated songs a year), but a station and its search don't use it. Related: roadmap I10 (songs listed twice).

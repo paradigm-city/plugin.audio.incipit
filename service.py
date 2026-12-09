@@ -3532,6 +3532,27 @@ def migrate_excerpt_steps() -> dict:
     return changed
 
 
+# Radio's "Vary a favourite's first song", until 2026-11-29 a toggle, now a list (0 Off, 1 Narrow, 2 Broad). Kodi
+# can't read the toggle's true or false as a number: it warns at every read and uses Narrow, so an Off is lost (F63).
+VARY_OPENER_SETTING = "radio_vary_opener"
+VARY_OPENER_FROM_TOGGLE = {"false": "0", "true": "1"}  # off: Off; on: Narrow, the 2 songs it opened with until then
+
+
+def migrate_vary_opener() -> dict:
+    """Radio's "Vary a favourite's first song" stored as the old toggle becomes the list's value: false Off, true
+    Narrow. Returns {setting: new value}; nothing once it is a number."""
+    value, is_default = stored_settings().get(VARY_OPENER_SETTING, ("", True))
+    level = VARY_OPENER_FROM_TOGGLE.get(value.strip().lower())
+    if level is None:
+        return {}
+    ADDON.setSetting(VARY_OPENER_SETTING, level)
+    plugin = load_plugin_module()
+    log_general(f"Radio's \"Vary a favourite's first song\" was the old toggle ({value.strip()!r}"
+                + (", Kodi's default" if is_default else "") + f"); now {plugin.OPENER_LEVELS[int(level)]} ({level}), "
+                "so Kodi reads it again (F63).", always=True)
+    return {VARY_OPENER_SETTING: level}
+
+
 def announce_sound_engine_readiness() -> str:
     """At the start: when the sound engine can't make mixes yet, say so and where to set it up. Returns why ("" when
     it is ready)."""
@@ -3567,6 +3588,7 @@ def main() -> None:
     migrate_radio_settings()
     migrate_intent_borderline()
     migrate_excerpt_steps()
+    migrate_vary_opener()
     ensure_musicip_keymap_installed()
 
     log_general(

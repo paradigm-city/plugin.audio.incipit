@@ -467,6 +467,11 @@ station's or mix's information (name, seed, profile, intent, what is playing and
 suggests artists and albums that would fit the mix's or station's criteria but are not in the library: "would fit"
 (close to the profile and intent) and "could fit" (a step further out, as the variety reaches). Notes:
 
+- The motivation (the listener, 2026-11-29): a picked song that stands out in the library finds few songs like
+  it. Favourite 28 ("Spliff - Deja Vu", rock-leaning Neue Deutsche Welle) refilled correctly, every refill checked
+  against the picked song, but sounded off: beyond Spliff's own songs the library holds mostly plain synth-pop near
+  it. The suggestions show what would fit but isn't there.
+
 - Where it shows: the listener's wish is that it fits into Kodi, perhaps as a music visualisation. Kodi's
   visualisations are compiled add-ons (C++), which a Python add-on can't be; but Kodi's full-screen music screen,
   where the chosen visualisation runs and the skin shows the song over it, is the place. As Artist Slideshow does
