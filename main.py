@@ -8001,16 +8001,19 @@ def character_reference(seed: str, store, recorded: dict | None = None) -> list[
 
 def mix_assist_ask():
     """ask(system_prompt, schema, message) through the CLI, with the model and effort chosen for its purpose: the
-    rating prompt gets the ratings' choice, every other prompt (the checks) the checks'."""
+    rating prompt gets the ratings' choice, every other prompt (the checks, the playback screen's notes) the checks'.
+    A caller may ask for less effort, for tools (mix_assist_claude.WEB_TOOLS) and for a shorter timeout."""
     cli = mix_assist_claude.find_cli(get_setting("mix_assist_cli_path", "").strip())
     if not cli:
         raise mix_assist_claude.ClaudeError(mix_assist_claude.NOT_FOUND, "The Claude CLI was not found.")
     rating_prompt = mix_assist_dimensions.build_system_prompt()
     choices = {purpose: (ai_model(purpose), ai_effort(purpose)) for purpose in AI_PURPOSE_SETTINGS}
 
-    def ask(system_prompt: str, schema: dict, message: str) -> dict:
-        model, effort = choices["rating" if system_prompt == rating_prompt else "checks"]
-        return mix_assist_claude.ask(cli, system_prompt, schema, message, model=model, effort=effort)
+    def ask(system_prompt: str, schema: dict, message: str, effort: str = "", tools: tuple = (),
+            timeout: int = 0) -> dict:
+        model, chosen = choices["rating" if system_prompt == rating_prompt else "checks"]
+        return mix_assist_claude.ask(cli, system_prompt, schema, message, model=model, effort=effort or chosen,
+                                     timeout=timeout or mix_assist_claude.DEFAULT_TIMEOUT, tools=tools)
     return ask
 
 

@@ -595,3 +595,27 @@ msgstr ""
 msgctxt "#30900"
 msgid "Advanced"
 msgstr ""
+
+msgctxt "#30950"
+msgid "Screen"
+msgstr ""
+
+msgctxt "#30951"
+msgid "Playback screen"
+msgstr ""
+
+msgctxt "#30952"
+msgid "Show the playback screen"
+msgstr ""
+
+msgctxt "#30953"
+msgid "While a station or a mix plays: two windows over Kodi's full-screen music screen, where the visualisation runs. Above, what plays and why it is there; below, its context: the artist and the album, the music's background, the station's journey or the mix's story. Off: Kodi's screen as it is."
+msgstr ""
+
+msgctxt "#30954"
+msgid "Look up albums on the web"
+msgstr ""
+
+msgctxt "#30955"
+msgid "For an album Kodi's library has no description of, Claude looks it up on the web once and writes a short note about it for the window below (about 20 seconds, with Claude Code: Settings > Advanced). An album it finds nothing about is not looked up again. Off: only what Kodi's library knows."
+msgstr ""

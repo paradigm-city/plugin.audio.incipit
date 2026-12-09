@@ -44,6 +44,10 @@ EFFORTS = ("low", "medium", "high")
 # subscription's login still applies.
 LEAN_START = ["--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"]
 
+# Tools for a request that looks something up on the web (the playback screen's album notes): search, and read a
+# page it found. Nothing else: no files, no commands.
+WEB_TOOLS = ("WebSearch", "WebFetch")
+
 # Why a call failed, for messages to the listener.
 NOT_FOUND = "not_found"
 NOT_LOGGED_IN = "not_logged_in"
@@ -134,15 +138,17 @@ def run_command(cli: str, args: Sequence[str], stdin_text: str = "", timeout: in
 
 
 def structured_command(system_prompt: str, schema: dict, model: str = DEFAULT_MODEL,
-                       effort: str = DEFAULT_EFFORT) -> List[str]:
+                       effort: str = DEFAULT_EFFORT, tools: Sequence[str] = ()) -> List[str]:
     """Print mode with a replaced system prompt, structured output, no tools and a lean start (LEAN_START).
+    tools: built-in tools the request may use, allowed without asking (WEB_TOOLS for a search on the web).
 
     Never --bare: it accepts only API-key authentication, so it would bypass the subscription."""
+    named = ",".join(tools)
     return [
         "-p", "--output-format", "json", "--model", model, "--effort", effort,
         "--system-prompt", system_prompt, "--json-schema", json.dumps(schema),
-        "--tools", "", "--no-session-persistence",
-    ] + LEAN_START
+        "--tools", named, "--no-session-persistence",
+    ] + (["--allowedTools", named] if named else []) + LEAN_START
 
 
 def fingerprint(*parts: str) -> str:
@@ -210,7 +216,8 @@ def call_usage(stdout: str) -> dict:
 
 
 def ask(cli: str, system_prompt: str, schema: dict, message: str, model: str = DEFAULT_MODEL,
-        effort: str = DEFAULT_EFFORT, timeout: int = DEFAULT_TIMEOUT, runner: Callable = subprocess.run) -> dict:
+        effort: str = DEFAULT_EFFORT, timeout: int = DEFAULT_TIMEOUT, runner: Callable = subprocess.run,
+        tools: Sequence[str] = ()) -> dict:
     """One structured request; returns the parsed structured output. Each request is reported (usage.emit
     "ai_call"): its system prompt (the add-on tells the purpose from it), whether it worked, tokens and time."""
     if not cli:
@@ -220,12 +227,13 @@ def ask(cli: str, system_prompt: str, schema: dict, message: str, model: str = D
               "request": fingerprint(system_prompt, json.dumps(schema, sort_keys=True), message)}
     request = next(REQUEST_NUMBERS)  # pairs a request with its answer in the log
     if trace.active():  # only then: prompt_label() remembers which prompts the log has in full
-        trace.say(f"AI request {request} ({model}, effort {effort}), {trace.prompt_label(system_prompt)}\n"
+        trace.say(f"AI request {request} ({model}, effort {effort}" + (f", tools {', '.join(tools)}" if tools else "")
+                  + f"), {trace.prompt_label(system_prompt)}\n"
                   f"Message:\n{message}")
     stderr = ""
     try:
-        stdout, stderr = run_command(cli, structured_command(system_prompt, schema, model, effort), message, timeout,
-                                     runner)
+        stdout, stderr = run_command(cli, structured_command(system_prompt, schema, model, effort, tools), message,
+                                     timeout, runner)
         report.update(call_usage(stdout))
         result = parse_structured(stdout, stderr)
         report["ok"] = True

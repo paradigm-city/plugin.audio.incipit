@@ -9,12 +9,16 @@ always. Each window shows one page at a time and turns to the next in place (a f
   sound, what comes next. A new song starts it again with the song; then it turns every UPPER_SECONDS.
 - "Context", below: beyond what is played, slower (LOWER_SECONDS) and never at the same moment as the one above.
   The artist's and the album's description from Kodi's library, a long one in parts at its paragraphs (a new song
-  turns the window to a new artist, a few seconds after the one above); the music's background, era and scene,
-  written by Claude when the screen is first shown for a station or mix (the listener's choice: only when it is
-  looked at) and kept with it; how the station came about and moved; its
+  turns the window to a new artist, a few seconds after the one above); for an album Kodi's library has no
+  description of, a note Claude writes from the web, once per album (AlbumNotes); the music's background, era and
+  scene, written by Claude when the screen is first shown for a station or mix (the listener's choice: only when it
+  is looked at) and kept with it; how the station came about and moved; its
   refills; a mix's history.
 
 Nothing about what the listener won't hear: no songs the checks turned down or took out (the listener, 2026-11-06).
+
+Settings > Screen: the screen on or off ("playback_screen"), and whether albums are looked up on the web
+("playback_screen_album_web"); both on by default.
 """
 
 from __future__ import annotations
@@ -331,24 +335,41 @@ def chunks(text: str, lines: int) -> list[str]:
     return parts
 
 
-def library_pages() -> list[dict]:
-    """The artist's and the album's description from Kodi's library (what the scrapers brought), in parts that fit
-    the window below."""
+def text_pages(kind: str, kicker: str, title: str, text: str, source: str) -> list[dict]:
+    """A text in parts that fit the window below, each a page; the meta line tells where it comes from."""
+    body_lines = LOWER_BODY_LINES + (1 if len(title) <= SMALL_CHARS else 0)
+    parts = chunks(text, body_lines)
+    return [dict(page(kind, kicker, title, part, source + (f" · {number} of {len(parts)}" if len(parts) > 1 else "")),
+                 part=number) for number, part in enumerate(parts, start=1)]
+
+
+def album_facts() -> dict:
+    """What Kodi tells of the playing song's album: its name, artist, year, genre and label, and the song."""
     label = xbmc.getInfoLabel
-    album = label("MusicPlayer.Album")
-    year = label("MusicPlayer.Year")
+    return {"album": label("MusicPlayer.Album"),
+            "artist": label("MusicPlayer.AlbumArtist") or label("MusicPlayer.Artist"),
+            "year": label("MusicPlayer.Year"), "genre": label("MusicPlayer.Genre"),
+            "label": label("MusicPlayer.Property(Album_Label)"), "song": label("MusicPlayer.Title")}
+
+
+def library_pages(album_note=None) -> list[dict]:
+    """The artist's and the album's description from Kodi's library (what the scrapers brought), in parts that fit
+    the window below. An album without one gets album_note(album_facts()) if that has one: {"text", "source"}."""
+    label = xbmc.getInfoLabel
+    facts = album_facts()
+    album, year = facts["album"], facts["year"]
+    album_title = f"{album} ({year})" if album and year else album
     pages = []
-    for kind, kicker, title, text in (
-            ("artist", "The artist", label("MusicPlayer.Artist"), label("MusicPlayer.Property(Artist_Description)")),
-            ("album", "The album", f"{album} ({year})" if album and year else album,
-             label("MusicPlayer.Property(Album_Description)"))):
-        if not title or not text.strip():
-            continue
-        body_lines = LOWER_BODY_LINES + (1 if len(title) <= SMALL_CHARS else 0)
-        parts = chunks(text, body_lines)
-        for number, part in enumerate(parts, start=1):
-            meta = "From Kodi's library" + (f" · {number} of {len(parts)}" if len(parts) > 1 else "")
-            pages.append(dict(page(kind, kicker, title, part, meta), part=number))
+    artist, biography = label("MusicPlayer.Artist"), label("MusicPlayer.Property(Artist_Description)")
+    if artist and biography.strip():
+        pages += text_pages("artist", "The artist", artist, biography, "From Kodi's library")
+    if album_title:
+        description = label("MusicPlayer.Property(Album_Description)")
+        note = None if description.strip() or not album_note else album_note(facts)
+        if description.strip():
+            pages += text_pages("album", "The album", album_title, description, "From Kodi's library")
+        elif note:
+            pages += text_pages("album", "The album", album_title, note["text"], note["source"])
     return pages
 
 
@@ -365,14 +386,15 @@ def playing_source(plugin) -> tuple[str, object]:
     return ("mix", cache_path) if cache_path else ("", None)
 
 
-def build_pages(plugin, now: float, context: "ContextNotes | None" = None) -> tuple[list[dict], list[dict]]:
+def build_pages(plugin, now: float, context: "ContextNotes | None" = None,
+                albums: "AlbumNotes | None" = None) -> tuple[list[dict], list[dict]]:
     """(On air pages, context pages), each in its order; ([], []) when neither a station nor a mix plays."""
     kind, source = playing_source(plugin)
     if not kind:
         return [], []
     upper, lower = station_pages(plugin, source, now) if kind == "station" else mix_pages(plugin, source)
     upper = [song_page()] + upper + [up_next_page()]
-    lower = library_pages() + lower
+    lower = library_pages((lambda facts: albums.note(plugin, facts)) if albums else None) + lower
     if context:
         lower = context.pages(plugin, kind, source) + lower
     upper = sorted((item for item in upper if item), key=lambda item: UPPER_ORDER.index(item["kind"]))
@@ -506,6 +528,145 @@ class ContextNotes:
         os.replace(target + ".part", target)
 
 
+# --- The album: Kodi's library has no description of many albums. Claude looks such an album up on the web and writes
+# a note about it, once per album, when the screen first shows a song of it (only when it is looked at, as the
+# context notes); the note is kept in the profile folder, and so is "nothing found" (not asked again). -------------
+
+ALBUM_FILE = "playback_albums.json"
+ALBUM_KEEP = 3000  # albums kept
+ALBUM_RETRY_SECONDS = 1800  # after a failed request
+ALBUM_TIMEOUT = 300  # a search on the web took 11 to 20 s in the first tries (2026-12-09)
+ALBUM_PROMPT = """You write a short note about one album for a screen a listener sees while a song of it plays from
+their own music library. Write as a well-read music journalist and DJ would: about the album as its makers meant it,
+not about charts or sales.
+
+Look the album up on the web first (an encyclopedia, a discography database, the label's or the artist's pages,
+reviews), and write only what you found there or are sure of. Tell, as far as known: when and where it was recorded
+and released, who made it (line-up, producer, label), what it sounds like, and where it stands in the artist's work
+and its time. If you find nothing reliable about this very album (a compilation the listener made, a bootleg, another
+album of the same name), set "found" to false and leave the text empty.
+
+The text has 3 to 5 sentences, at most 90 words. Plain text, no lists, no markdown. "sources": the names of the
+sites the note relies on (e.g. "Wikipedia", "Discogs")."""
+ALBUM_SCHEMA = {
+    "type": "object",
+    "properties": {"found": {"type": "boolean"}, "text": {"type": "string"},
+                   "sources": {"type": "array", "items": {"type": "string"}}},
+    "required": ["found", "text", "sources"],
+}
+
+
+def album_key(facts: dict) -> str:
+    """An album by its artist and name, the case left aside; "" without a name."""
+    album = re.sub(r"\s+", " ", str(facts.get("album") or "")).strip()
+    artist = re.sub(r"\s+", " ", str(facts.get("artist") or "")).strip()
+    return f"{artist.casefold()}|{album.casefold()}" if album else ""
+
+
+def album_message(facts: dict) -> str:
+    return "\n".join(filter(None, [
+        f"Album: {facts.get('album')}",
+        f"Album artist: {facts['artist']}" if facts.get("artist") else "",
+        f"Year (in the listener's library): {facts['year']}" if facts.get("year") else "",
+        f"Genre (in the listener's library): {facts['genre']}" if facts.get("genre") else "",
+        f"Label: {facts['label']}" if facts.get("label") else "",
+        f"The song of it that plays: {facts['song']}" if facts.get("song") else ""]))
+
+
+def album_source(sources: object) -> str:
+    """The meta line of a note from the web: "From the web by Claude: Wikipedia, Discogs" (the first three)."""
+    names = [str(name).strip() for name in sources or [] if str(name).strip()] if isinstance(sources, list) else []
+    return "From the web by Claude" + (f": {', '.join(names[:3])}" if names else "")
+
+
+class AlbumNotes:
+    """Claude's notes about albums from the web: read from the file (once, then kept in memory), asked for in a
+    thread of their own when missing and the listener allows the look-up ("playback_screen_album_web")."""
+
+    def __init__(self):
+        self.thread: threading.Thread | None = None
+        self.failed: dict = {}  # key -> when a request failed
+        self.stored: dict | None = None
+        self.arrived = ""  # the key of the last note that came in, until the screen has taken notice
+        self.lock = threading.Lock()
+
+    def path(self, plugin) -> str:
+        return os.path.join(plugin.get_profile_dir(), ALBUM_FILE)
+
+    def load(self, plugin) -> dict:
+        if self.stored is None:
+            try:
+                with open(self.path(plugin), encoding="utf-8") as handle:
+                    self.stored = json.load(handle)
+            except (OSError, ValueError):
+                self.stored = {}
+        return self.stored
+
+    def note(self, plugin, facts: dict) -> dict | None:
+        """{"text", "source"} for the album, or None: none found, not looked up (yet), or not allowed."""
+        key = album_key(facts)
+        if not key:
+            return None
+        known = self.load(plugin).get(key)
+        if known is None:
+            if plugin.get_setting_bool("playback_screen_album_web", True):
+                self.request(plugin, key, facts)
+            return None
+        if not known.get("found") or not str(known.get("text") or "").strip():
+            return None
+        return {"text": str(known["text"]), "source": album_source(known.get("sources"))}
+
+    def request(self, plugin, key: str, facts: dict) -> None:
+        if self.thread and self.thread.is_alive():
+            return
+        if time.time() - self.failed.get(key, 0) < ALBUM_RETRY_SECONDS:
+            return
+        message = album_message(facts)
+        try:
+            ask = plugin.mix_assist_ask()
+        except Exception as exc:  # no Claude CLI: only what Kodi's library knows
+            self.failed[key] = time.time()
+            log_ai(f"Playback screen: the album {key!r} is not looked up on the web ({exc}).")
+            return
+        log_ai(f"Playback screen: Kodi's library has no description of the album {key!r}; Claude looks it up on the "
+               f"web ({', '.join(plugin.mix_assist_claude.WEB_TOOLS)}):\n{message}")
+        self.thread = threading.Thread(target=self.ask, args=(plugin, ask, key, message), daemon=True)
+        self.thread.start()
+
+    def ask(self, plugin, ask, key: str, message: str) -> None:
+        started = time.time()
+        try:
+            answer = ask(ALBUM_PROMPT, ALBUM_SCHEMA, message, effort="low", tools=plugin.mix_assist_claude.WEB_TOOLS,
+                         timeout=ALBUM_TIMEOUT)
+            found = bool(answer.get("found")) and bool(str(answer.get("text") or "").strip())
+            entry = {"ts": int(time.time()), "found": found,
+                     "text": str(answer.get("text") or "").strip() if found else "",
+                     "sources": [str(name) for name in answer.get("sources") or []] if found else []}
+            with self.lock:
+                stored = self.load(plugin)
+                stored[key] = entry
+                for old in sorted(stored, key=lambda item: stored[item].get("ts", 0))[:-ALBUM_KEEP]:
+                    del stored[old]
+                self.save(plugin, stored)
+            self.arrived = key if found else ""
+            if found:
+                log_ai(f"Playback screen: a note about the album {key!r} from the web in "
+                       f"{time.time() - started:.0f} s ({album_source(entry['sources'])}): {entry['text']}")
+            else:
+                log_ai(f"Playback screen: nothing reliable about the album {key!r} on the web "
+                       f"({time.time() - started:.0f} s); it is not looked up again.")
+        except Exception as exc:
+            self.failed[key] = time.time()
+            log_ai(f"Playback screen: looking up the album {key!r} on the web failed ({exc}); tried again in "
+                   f"{ALBUM_RETRY_SECONDS // 60} min at the earliest.", xbmc.LOGWARNING)
+
+    def save(self, plugin, stored: dict) -> None:
+        target = self.path(plugin)
+        with open(target + ".part", "w", encoding="utf-8") as handle:
+            json.dump(stored, handle, ensure_ascii=False, indent=1)
+        os.replace(target + ".part", target)
+
+
 # --- The windows ---------------------------------------------------------------------------------------------------
 
 def dots(right: int, y: int, index: int, count: int) -> list[dict]:
@@ -583,6 +744,9 @@ class PlaybackScreen:
         self.plugin_loader = plugin_loader
         self.upper, self.lower = PageWindow("upper"), PageWindow("lower")
         self.context = ContextNotes()
+        self.albums = AlbumNotes()
+        self.album_pending = False  # a note about the playing album came in: the window below turns to it
+        self.turned_off = False  # the listener turned the screen off ("playback_screen")
         self.song, self.window, self.accent = "", None, "FF4A90D9"
         self.lower_restart = False
         self.lower_about: tuple = ()  # the artist or album whose description is below
@@ -593,6 +757,17 @@ class PlaybackScreen:
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
+        plugin = self.plugin_loader()
+        if not plugin.get_setting_bool("playback_screen", True):
+            if not self.turned_off:
+                self.turned_off = True
+                log_general("Playback screen: off (Settings > Screen > Show the playback screen).")
+            if self.controls:
+                self.hide("turned off in the settings")
+            return
+        if self.turned_off:
+            self.turned_off = False
+            log_general("Playback screen: on again (Settings > Screen > Show the playback screen).")
         try:
             here = xbmcgui.getCurrentWindowId() == VISUALISATION_WINDOW and xbmc.Player().isPlayingAudio()
             song = xbmc.Player().getPlayingFile() if here else ""
@@ -605,14 +780,16 @@ class PlaybackScreen:
         first, new_song = not self.controls, song != self.song
         if new_song and not first:
             self.lower_restart = True  # the window below turns to the new song's artist, once the one above has
+        if self.albums.arrived:
+            arrived, self.albums.arrived = self.albums.arrived, ""
+            self.album_pending = not first and arrived == album_key(album_facts())
         upper_due = first or new_song or (now - self.upper.shown_ts >= UPPER_SECONDS
                                           and now - self.lower.shown_ts >= QUIET_SECONDS)
-        lower_due = (first or self.lower_restart or now - self.lower.shown_ts >= LOWER_SECONDS
+        lower_due = (first or self.lower_restart or self.album_pending or now - self.lower.shown_ts >= LOWER_SECONDS
                      or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
         if not upper_due and not lower_due:
             return
-        plugin = self.plugin_loader()
-        upper, lower = build_pages(plugin, now, self.context)
+        upper, lower = build_pages(plugin, now, self.context, self.albums)
         if not upper:
             if self.controls:
                 self.hide("neither a station nor a mix plays")
@@ -632,13 +809,18 @@ class PlaybackScreen:
             restart = (self.lower_restart and lower and lower[0]["kind"] in ("artist", "album")
                        and (lower[0]["kind"], lower[0]["title"]) != self.lower_about)
             self.lower_restart = False
+            album_at = next((at for at, item in enumerate(lower) if item["kind"] == "album"), -1)
+            arrived, self.album_pending = self.album_pending and album_at >= 0, False
+            why = "a new artist" if restart else ""
             if first or restart:
                 index = 0
+            elif arrived:  # the note about the album that plays came in from the web: shown at once
+                index, why = album_at, "the album's note came in from the web"
             elif now - self.lower.shown_ts < LOWER_SECONDS and self.lower.controls:
                 return  # a new song, but nothing of it to show below: the page stays its time
             else:
                 index = self.next_index(self.lower, lower)
-            self.show(self.lower, lower, index, now, "a new artist" if restart else "")
+            self.show(self.lower, lower, index, now, why)
             if lower and lower[index]["kind"] in ("artist", "album"):
                 self.lower_about = (lower[index]["kind"], lower[index]["title"])
 
@@ -686,7 +868,8 @@ class PlaybackScreen:
         window.controls = controls
         log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
                     f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
-                    f"{pages[index]['title']!r}" + (f", {why}" if why else "") + f"; {len(controls)} controls.")
+                    f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
+                    + (f", {why}" if why else "") + f"; {len(controls)} controls.")
 
     def remove(self, window: PageWindow | None = None) -> None:
         for each in [window] if window else [self.upper, self.lower]:
@@ -702,5 +885,5 @@ class PlaybackScreen:
         self.remove()
         self.window = None  # a new one next time: Kodi may have made the window anew meanwhile
         self.upper, self.lower, self.song = PageWindow("upper"), PageWindow("lower"), ""
-        self.lower_restart, self.lower_about = False, ()
+        self.lower_restart, self.lower_about, self.album_pending = False, (), False
         log_general(f"Playback screen hidden: {why}.")

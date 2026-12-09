@@ -259,6 +259,23 @@
                 </setting>
             </group>
         </category>
+        <category id="screen" label="30950">
+            <group id="1" label="30951">
+                <setting id="playback_screen" type="boolean" label="30952" help="30953">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
+                <setting id="playback_screen_album_web" type="boolean" label="30954" help="30955">
+                    <level>0</level>
+                    <default>true</default>
+                    <dependencies>
+                        <dependency type="enable" setting="playback_screen">true</dependency>
+                    </dependencies>
+                    <control type="toggle"/>
+                </setting>
+            </group>
+        </category>
         <category id="advanced" label="30900">
             <group id="1" label="30806">
                 <setting id="soundprint_auto_analyse" type="boolean" label="30809" help="30810">
