@@ -577,7 +577,9 @@ sounds like, where it stands in the artist's work. Once per album, when the scre
 `playback_albums.json`; an album it finds nothing reliable about (a compilation of the listener's own) is kept as
 such and not asked again. The note's page says where it comes from ("From the web by Claude: AllMusic, Discogs"),
 and the window below turns to it when it comes in (11 to 20 s in the first tries). A second switch, "Look up albums
-on the web" (on by default), leaves it to Kodi's library.
+on the web" (on by default), leaves it to Kodi's library. The same day, the pace became settings in that section too
+(the listener: everything of this global feature on a page of its own): "Seconds per page above" (5 to 60, 15 by
+default) and "Seconds per page below" (15 to 300, 60 by default).
 
 Suggestions workflow, a draft to settle with the listener:
 
