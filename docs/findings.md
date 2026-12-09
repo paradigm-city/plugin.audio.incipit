@@ -8,7 +8,7 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-09
 
 ## Open
 
@@ -63,6 +63,21 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F71 · The playback screen's context notes always failed after the merge
+
+Found on 2026-12-09 while adding the album notes to the playback screen. The screen asks Claude for its context notes
+with `ask(CONTEXT_PROMPT, CONTEXT_SCHEMA, message, effort="low")`. On `feature/playback-screen` (from 2026-11-05),
+`main.mix_assist_ask` returned the CLI's `ask` itself, which takes an effort. Since then, `main` changed
+`mix_assist_ask` to choose the model and effort per purpose, and its `ask` took only the prompt, the schema and the
+message. The merge of 2026-12-09 (4d0993a) went through without a conflict, and the tests passed because their fake
+`ask` takes any arguments. In Kodi every request would have failed with a TypeError ("the context notes ... failed"
+in the AI log), so the window below would never have shown the background, era and scene notes.
+
+Fixed in acb0ed2 (2026-12-09): `mix_assist_ask`'s `ask` takes an effort, tools and a timeout of the caller's (the
+model stays the checks' choice).
+
+**Test:** `test_playback_screen.ClaudeRequestTest.test_the_screens_requests_reach_claude_with_their_effort_and_tools`
 
 ### F68 · The keymap names two windows Kodi doesn't know
 

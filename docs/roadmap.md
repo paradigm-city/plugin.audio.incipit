@@ -569,6 +569,16 @@ sentence at a word: nothing is cut off), each part a page ("From Kodi's library 
 window to its description, a few seconds after the window above changed; the same artist's next song goes on where
 it was. Depeche Mode's description in this library (3,676 characters) makes 22 parts, 22 minutes at a page a minute.
 
+Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
+section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
+description in Kodi's library; for such an album Claude looks it up on the web (the CLI's WebSearch and WebFetch, no
+other tools) and writes a note of 3 to 5 sentences: when and where it was recorded and released, who made it, what it
+sounds like, where it stands in the artist's work. Once per album, when the screen first shows a song of it, kept in
+`playback_albums.json`; an album it finds nothing reliable about (a compilation of the listener's own) is kept as
+such and not asked again. The note's page says where it comes from ("From the web by Claude: AllMusic, Discogs"),
+and the window below turns to it when it comes in (11 to 20 s in the first tries). A second switch, "Look up albums
+on the web" (on by default), leaves it to Kodi's library.
+
 Suggestions workflow, a draft to settle with the listener:
 
 1. What gets there: Claude proposes artists and albums for a station or mix, "would fit" or "could fit", each with
