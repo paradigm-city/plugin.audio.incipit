@@ -485,8 +485,11 @@ Two parts:
 Also for mixes: the mark makes "Playing mix" exact (today a share of the playlist's files, `match_playing_mix`), and
 Del in Now playing (F67) knows the mix of the very entry. Limits: the marks live in Kodi's playlist in memory only;
 a Kodi restart, a playlist saved and loaded again (M3U has no properties) or the same songs queued from the library
-come without them, so the match by files stays as the fallback. Open questions: whether a station stopped with
-"Stop radio" (on purpose) picks up again too, or only one the player stopped; and how long after its end.
+come without them, so the match by files stays as the fallback.
+
+Decided by the listener (2026-12-12): a station stopped with "Stop radio" stays stopped ("Stop radio means stop";
+it can be resumed from the recent stations); only a station that ended otherwise (the player stopped, other
+playback) picks up again, with no time limit after its end. Kept on the roadmap for now.
 
 ### Screen
 
