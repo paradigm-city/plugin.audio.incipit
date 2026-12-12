@@ -462,6 +462,32 @@ songs and pass on to Kodi elsewhere. Ideas to make editing a mix quick and safe 
 - **Edits teach the checks**: songs the listener removes count against what the mix is about (as a station's
   turned-down songs, I60), so a tidy-up or "More like this" doesn't bring them, or their like, back.
 
+#### I63 · A station picks up again when its songs play on; Kodi's playlist knows where a song comes from
+
+From the listener, 2026-12-12: they stopped a station, then, with Kodi's playlist still open, simply played its next
+song. The station stayed off: no refills, the first screen showed no station, the song was a plain library song.
+Two parts:
+
+- **A mark on every queued song.** The add-on queues its songs with a `ListItem` of its own (`xbmc.PlayList.add`,
+  `build_mix_playlist_item`), and Kodi keeps a `ListItem`'s properties with the playlist entry. Hidden properties
+  would say where a song comes from: `Incipit.Station` (the station's `recent_id`, which every station has from its
+  start), `Incipit.Mix` (the mix's cache file), `Incipit.Origin` ("station", "mix", "discovery"). Kodi shows none of
+  them; the add-on reads the playing song's with `MusicPlayer.Property(Incipit.Station)`, a skin or the keymap a
+  playlist entry's with `ListItem.Property(...)`. To check in Kodi first: that `MusicPlayer.Property` gives back
+  properties the add-on set (Kodi documents it for any property of the playing item).
+- **Picking up.** While no station plays, the service looks at the playing song once per song: a song marked with a
+  recent station's id (or, without a mark, a song of the last station's queue in a playlist that is mostly that
+  queue, as `match_playing_mix` tells a playing mix) takes that station up again from its snapshot (recent stations,
+  I53). Unlike "Resume" it keeps Kodi's playlist as it is: the station's queue becomes the playlist's entries of that
+  station, its position the playing one, and the refills go on from there. A notification says so ("Station ...
+  picks up again"); a setting under Radio could turn it off.
+
+Also for mixes: the mark makes "Playing mix" exact (today a share of the playlist's files, `match_playing_mix`), and
+Del in Now playing (F67) knows the mix of the very entry. Limits: the marks live in Kodi's playlist in memory only;
+a Kodi restart, a playlist saved and loaded again (M3U has no properties) or the same songs queued from the library
+come without them, so the match by files stays as the fallback. Open questions: whether a station stopped with
+"Stop radio" (on purpose) picks up again too, or only one the player stopped; and how long after its end.
+
 ### Screen
 
 #### I36 · A screen during playback: what plays, and music to discover
