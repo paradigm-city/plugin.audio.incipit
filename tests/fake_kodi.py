@@ -718,7 +718,13 @@ class ControlLabel(Control):
 
 
 class ControlTextBox(Control):
-    pass
+    scroll = None
+
+    def autoScroll(self, delay, time, repeat):
+        for value in (delay, time, repeat):  # as Kodi: whole milliseconds
+            if not isinstance(value, int):
+                raise TypeError(f"an integer is required (got type {type(value).__name__})")
+        self.scroll = (delay, time, repeat)
 
 
 class WindowXMLDialog:

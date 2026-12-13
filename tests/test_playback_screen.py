@@ -270,29 +270,86 @@ class PlaybackScreenTest(ScreenCase):
 
 
 class LibraryTextTest(ScreenCase):
+    # about as long as Depeche Mode's description in the listener's library (3,676 characters)
     BIO = ("Depeche Mode are an English electronic band formed in Basildon in 1980. " * 3
            + "\n\nShort second paragraph.\nAnd a third one."
-           + "\n\n" + "A very long paragraph about the later years, sentence after sentence. " * 6)
+           + "\n\n" + "A very long paragraph about the later years, sentence after sentence. " * 45)
+    SHORT_BIO = (("Depeche Mode are an English electronic band formed in Basildon in 1980. " * 4).strip()
+                 + "\n\nShort second paragraph.\nAnd a third one.")
 
     def setUp(self):
         super().setUp()
         kodi.info_labels.update({"MusicPlayer.Property(Artist_Description)": self.BIO,
                                  "MusicPlayer.Property(Album_Description)": "Their sixth album."})
 
-    def test_the_descriptions_come_first_below_in_parts_that_fit(self):
+    def scrolled_by(self, item, seconds=LOWER):
+        """When the page's text has scrolled by to its end, in ms after it is shown (0 for a text that fits)."""
+        visible = playback_screen.lower_visible_lines(item["title"])
+        timing = playback_screen.scroll_timing(item["body"], visible, seconds)
+        if not timing:
+            return 0
+        lines = playback_screen.lines_needed(item["body"], playback_screen.WRAP_CHARS)
+        return timing[0] + (lines - visible) * timing[1]
+
+    def test_a_long_description_scrolls_on_a_page_of_its_own(self):
+        kodi.info_labels["MusicPlayer.Property(Artist_Description)"] = self.SHORT_BIO
         pages = playback_screen.library_pages()
         artist = [item for item in pages if item["kind"] == "artist"]
-        self.assertGreater(len(artist), 2)
-        self.assertTrue(all(item["title"] == "Artist 1" for item in artist))
-        self.assertEqual(artist[0]["meta"], f"From Kodi's library · 1 of {len(artist)}")
-        lines = playback_screen.LOWER_BODY_LINES + 1
-        self.assertTrue(all(playback_screen.lines_needed(item["body"]) <= lines for item in artist))
-        self.assertIn("Short second paragraph.\nAnd a third one.", [item["body"] for item in artist])  # together
-        self.assertTrue(artist[0]["body"].startswith("Depeche Mode are"))
-        self.assertTrue(all(item["body"].endswith(".") for item in artist))  # at sentences, not mid-sentence
+        self.assertEqual(len(artist), 1)  # not cut into pages: it scrolls
+        self.assertEqual(artist[0]["meta"], "From Kodi's library")
+        self.assertEqual(artist[0]["body"], self.SHORT_BIO.replace("\n\n", "\n"))
+        self.assertGreater(self.scrolled_by(artist[0]), 0)
+        self.assertLessEqual(self.scrolled_by(artist[0]), (LOWER - playback_screen.SCROLL_END) * 1000)
         album = [item for item in pages if item["kind"] == "album"]
         self.assertEqual([(item["title"], item["body"], item["meta"]) for item in album],
                          [("Album (1977)", "Their sixth album.", "From Kodi's library")])
+        self.assertEqual(self.scrolled_by(album[0]), 0)  # it fits: it stands still
+
+    def test_the_window_below_scrolls_a_long_text(self):
+        kodi.info_labels["MusicPlayer.Property(Artist_Description)"] = self.SHORT_BIO
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.kicker("lower"), "[B]THE ARTIST[/B]")
+        box = next(control for control in self.screen.lower.controls
+                   if isinstance(control, fake_kodi.ControlTextBox) and control.scroll)
+        self.assertEqual(box.text, self.SHORT_BIO.replace("\n\n", "\n"))  # all of it, nothing cut off
+        delay, line, end = box.scroll
+        self.assertEqual((delay, end), (playback_screen.SCROLL_DELAY * 1000, playback_screen.SCROLL_END * 1000))
+        self.assertLessEqual(line, playback_screen.SCROLL_LINE_SLOW * 1000)
+        visible = playback_screen.lower_visible_lines("Artist 1")
+        self.assertEqual(box.rect[3], visible * playback_screen.LINE["body"])  # as high as the window shows
+        card = self.screen.lower.controls[0].rect
+        self.assertLessEqual(box.rect[1] + box.rect[3], card[1] + card[3])
+        self.assertTrue(self.dots("lower").startswith("●○"))  # the artist's one page, then the album's ...
+
+    def test_only_a_very_long_description_comes_in_parts_each_scrolled_by_in_time(self):
+        pages = playback_screen.library_pages()
+        artist = [item for item in pages if item["kind"] == "artist"]
+        self.assertTrue(2 <= len(artist) <= 4, len(artist))  # before: 22 parts of 4 lines
+        self.assertTrue(all(item["title"] == "Artist 1" for item in artist))
+        self.assertEqual(artist[0]["meta"], f"From Kodi's library · 1 of {len(artist)}")
+        for item in artist:
+            self.assertLessEqual(self.scrolled_by(item), (LOWER - playback_screen.SCROLL_END) * 1000, item["body"])
+        self.assertIn("Short second paragraph.\nAnd a third one.", artist[0]["body"])  # together
+        self.assertTrue(artist[0]["body"].startswith("Depeche Mode are"))
+        self.assertTrue(all(item["body"].endswith(".") for item in artist))  # at sentences, not mid-sentence
+        self.assertEqual(" ".join(" ".join(item["body"].split()) for item in artist),
+                         " ".join(self.BIO.split()))  # nothing cut off
+        slow = [item for item in playback_screen.library_pages(seconds=300) if item["kind"] == "artist"]
+        self.assertEqual(len(slow), 1)  # five minutes a page: time enough for all of it
+        self.assertLessEqual(self.scrolled_by(slow[0], 300), (300 - playback_screen.SCROLL_END) * 1000)
+        quick = [item for item in playback_screen.library_pages(seconds=15) if item["kind"] == "artist"]
+        self.assertGreater(len(quick), len(artist))
+        for item in quick:
+            self.assertLessEqual(self.scrolled_by(item, 15), (15 - playback_screen.SCROLL_END) * 1000)
+
+    def test_the_parts_follow_the_pace_set(self):
+        kodi.settings["playback_screen_lower_seconds"] = "300"
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.window_texts("lower")[-1], "From Kodi's library")  # one page, no "1 of"
 
     def test_a_new_song_turns_the_window_below_to_its_artist(self):
         self.start_station()
@@ -359,6 +416,36 @@ class LayoutTest(SourceTestCase):
                 self.assertLessEqual(spec["x"] + spec["w"], right)
                 self.assertLessEqual(spec["y"] + spec["h"], card["y"] + card["h"], spec)
             self.assertLessEqual(card["y"] + card["h"], 1080)
+
+    def test_the_dots_stay_right_of_the_kicker_however_many_pages(self):
+        left, right = 1920 - playback_screen.MARGIN - playback_screen.COLUMN_WIDTH, 1920 - playback_screen.MARGIN
+        for count in (2, 5, 12, 17, 22, 40):
+            for kicker in ("The artist", "The station's journey"):
+                item = playback_screen.page("artist", kicker, "Depeche Mode", "Text.", "From Kodi's library")
+                specs = playback_screen.window_layout(1920, "lower", item, 1, count)
+                kicker_end = left + playback_screen.PAD + len(kicker) * playback_screen.KICKER_CHAR
+                marks = [spec for spec in specs if spec.get("dot") or spec.get("align") == "right"]
+                self.assertTrue(marks)
+                for spec in marks:
+                    self.assertGreaterEqual(spec["x"], kicker_end, (count, kicker))  # beside the kicker, not on it
+                    self.assertLessEqual(spec["x"] + spec["w"], right - playback_screen.PAD)
+                dots = [spec for spec in marks if spec.get("dot")]
+                if dots:
+                    self.assertEqual(len(dots), count)
+                    self.assertEqual([spec["color"] == "accent" for spec in dots].index(True), 1)
+                else:  # too many for dots: a counter
+                    self.assertEqual([spec["text"] for spec in marks], [f"2 / {count}"])
+        many = playback_screen.window_layout(1920, "lower", item, 2, 40)
+        self.assertNotIn(True, [spec.get("dot", False) for spec in many])
+
+    def test_the_counter_is_right_aligned_in_kodi(self):
+        screen = playback_screen.PlaybackScreen(lambda: None)
+        pages = [playback_screen.page("artist", "The artist", "Depeche Mode", f"Part {n}.", "") for n in range(40)]
+        screen.show(screen.lower, pages, 2, 0.0)
+        counter = [control for control in screen.lower.controls
+                   if isinstance(control, fake_kodi.ControlLabel) and control.args[0] == "3 / 40"]
+        self.assertEqual(len(counter), 1)
+        self.assertEqual(counter[0].kwargs["alignment"], playback_screen.XBFONT_RIGHT)
 
     def test_shorten_and_fit_lines(self):
         self.assertEqual(playback_screen.shorten("One two three. Four five six.", 20), "One two three.")
