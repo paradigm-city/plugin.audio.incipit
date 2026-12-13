@@ -20,8 +20,9 @@ always. Each window shows one page at a time and turns to the next in place (a f
 Nothing about what the listener won't hear: no songs the checks turned down or took out (the listener, 2026-11-06).
 
 Settings > Screen, everything of the screen: on or off ("playback_screen"), how long a page stays above and below
-("playback_screen_upper_seconds", "playback_screen_lower_seconds"), and whether albums are looked up on the web
-("playback_screen_album_web").
+("playback_screen_upper_seconds", "playback_screen_lower_seconds"), how opaque the windows are, so that Kodi's
+full-screen artwork or visualisation shows through ("playback_screen_opacity"), and whether albums are looked up on
+the web ("playback_screen_album_web").
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ FONTS = {"kicker": "font10", "title": "font45", "body": "font12", "meta": "font1
 LINE = {"kicker": 34, "title": 58, "body": 36, "meta": 32, "small": 44}  # line heights of those fonts
 TITLE_CHARS, SMALL_CHARS, BODY_CHARS = 32, 44, 60  # about as many characters as fit a line (measured on Arctic Fuse)
 UPPER_BODY_LINES, LOWER_BODY_LINES = 4, 3
-CARD = "E6101318"
+CARD_RGB, OPACITY = "101318", 90  # the windows' colour, and how opaque they are by default (Settings > Screen)
 TEXT, TEXT_BODY, TEXT_META = "FFFFFFFF", "E0FFFFFF", "99FFFFFF"
 XBFONT_RIGHT = 0x00000001  # a label's text right-aligned (Kodi's guilib/GUIFont.h)
 DOT, DOT_STEP = 12, 22  # the page dots: size and distance
@@ -730,18 +731,25 @@ def lower_height() -> int:
     return PAD + LINE["kicker"] + 2 * LINE["small"] + LOWER_BODY_LINES * LINE["body"] + 10 + LINE["meta"] + PAD
 
 
+def card_colour(opacity: int) -> str:
+    """The windows' colour for Kodi (AARRGGBB) at opacity per cent: 0 leaves only the text and pictures."""
+    return f"{round(255 * min(100, max(0, opacity)) / 100):02X}{CARD_RGB}"
+
+
 def window_layout(width: int, which: str, item: dict, index: int, count: int, image: str = "",
-                  seconds: int = LOWER_SECONDS) -> list[dict]:
+                  seconds: int = LOWER_SECONDS, opacity: int = OPACITY) -> list[dict]:
     """The controls of one window showing one page: "upper" (a picture on top, a large headline) or "lower" (text
     only, smaller). Each is {"type": image|label|text, "x", "y", "w", "h", ...}; pure, so it can be tested. The
     windows have a fixed height, so the one below stays where it is whatever the page above holds. A text longer
-    than the window below scrolls within the page's time (seconds): its spec has "scroll" (scroll_timing)."""
+    than the window below scrolls within the page's time (seconds): its spec has "scroll" (scroll_timing). The card
+    is as opaque as opacity (per cent) says."""
     x, w = width - MARGIN - COLUMN_WIDTH, COLUMN_WIDTH
     inner = w - 2 * PAD
     upper = which == "upper"
     y = TOP if upper else TOP + upper_height() + GAP
     height = upper_height() if upper else lower_height()
-    specs = [{"type": "image", "x": x, "y": y, "w": w, "h": height, "file": WHITE, "color": CARD},
+    specs = [{"type": "image", "x": x, "y": y, "w": w, "h": height, "file": WHITE,
+              "color": card_colour(opacity)},
              {"type": "image", "x": x, "y": y, "w": 6, "h": height, "file": WHITE, "color": "accent"}]
     cy = y
     if upper:
@@ -798,6 +806,7 @@ class PlaybackScreen:
         self.album_pending = False  # a note about the playing album came in: the window below turns to it
         self.turned_off = False  # the listener turned the screen off ("playback_screen")
         self.pace_seconds: tuple = ()  # how long a page stays above and below, as last logged
+        self.opacity: int | None = None  # how opaque the windows are (per cent), as last logged
         self.song, self.window, self.accent = "", None, "FF4A90D9"
         self.lower_restart = False
         self.lower_about: tuple = ()  # the artist or album whose description is below
@@ -820,6 +829,7 @@ class PlaybackScreen:
             self.turned_off = False
             log_general("Playback screen: on again (Settings > Screen > Show the playback screen).")
         upper_seconds, lower_seconds = self.pace(plugin)
+        self.look(plugin)
         try:
             here = xbmcgui.getCurrentWindowId() == VISUALISATION_WINDOW and xbmc.Player().isPlayingAudio()
             song = xbmc.Player().getPlayingFile() if here else ""
@@ -887,6 +897,16 @@ class PlaybackScreen:
             self.pace_seconds = (upper, lower)
         return upper, lower
 
+    def look(self, plugin) -> int:
+        """How opaque the windows are (Settings > Screen), logged when it changes; the next page drawn has it (the
+        settings are changed away from the full-screen music screen, so on the way back the windows are drawn anew)."""
+        opacity = min(100, max(0, plugin.get_setting_int("playback_screen_opacity", 90)))
+        if opacity != self.opacity:
+            log_general(f"Playback screen: the windows are {opacity} % opaque (colour {card_colour(opacity)}, "
+                        f"Settings > Screen)" + (f"; before {self.opacity} %." if self.opacity is not None else "."))
+            self.opacity = opacity
+        return opacity
+
     @staticmethod
     def next_index(window: PageWindow, pages: list[dict]) -> int:
         keys = [page_key(item) for item in pages]
@@ -906,7 +926,8 @@ class PlaybackScreen:
         image = pages[index].get("image") or (xbmc.getInfoLabel("MusicPlayer.Cover") if window.which == "upper"
                                               else "")
         seconds = self.pace_seconds[1] if self.pace_seconds else LOWER_SECONDS
-        specs = window_layout(width, window.which, pages[index], index, len(pages), image, seconds)
+        specs = window_layout(width, window.which, pages[index], index, len(pages), image, seconds,
+                              OPACITY if self.opacity is None else self.opacity)
         controls, texts, scrolled = [], [], ""
         for spec in specs:
             color = self.accent if spec.get("color") == "accent" else spec.get("color")

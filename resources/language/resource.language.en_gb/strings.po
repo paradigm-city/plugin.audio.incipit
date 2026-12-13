@@ -633,5 +633,13 @@ msgid "Seconds per page below"
 msgstr ""
 
 msgctxt "#30959"
-msgid "How long the window below (Context: the artist and the album, the music's background, the station's journey or the mix's story) shows a page before it turns to the next. A long description comes in parts, a page each. The two windows never turn at the same moment."
+msgid "How long the window below (Context: the artist and the album, the music's background, the station's journey or the mix's story) shows a page before it turns to the next. A long description scrolls within that time; only one too long for it comes in parts, a page each. The two windows never turn at the same moment."
+msgstr ""
+
+msgctxt "#30960"
+msgid "Opacity of the windows"
+msgstr ""
+
+msgctxt "#30961"
+msgid "How opaque the background of both windows is. Lower lets Kodi's full-screen artwork or visualisation show through; at 0 % only the text and pictures are left."
 msgstr ""
