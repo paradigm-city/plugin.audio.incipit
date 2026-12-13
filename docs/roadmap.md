@@ -606,6 +606,8 @@ windows solid and wants Kodi's full-screen artwork to come through. (A faint cop
 behind the window above was tried and dropped: the artwork heads that window already, which is enough.)
 Next to it "Opacity of the text and artwork" (20 to 100 %, 100 by default): the headlines, texts, small print,
 kickers, page dots and the artwork heading the window above, each at that share of its own alpha.
+Both paces go in steps of 5 s, and each page below stays up to 2 s longer at random (`LOWER_JITTER`), so the two
+windows never fall into step.
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
