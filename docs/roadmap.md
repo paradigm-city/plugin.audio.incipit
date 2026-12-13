@@ -604,6 +604,8 @@ line); only a text too long to scroll by within that time comes in parts of even
 The same day, "Opacity of the windows" in Settings > Screen (0 to 100 %, 90 by default): the listener found the
 windows solid and wants Kodi's full-screen artwork to come through. (A faint copy of the station's or mix's artwork
 behind the window above was tried and dropped: the artwork heads that window already, which is enough.)
+Next to it "Opacity of the text and artwork" (20 to 100 %, 100 by default): the headlines, texts, small print,
+kickers, page dots and the artwork heading the window above, each at that share of its own alpha.
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
