@@ -491,18 +491,20 @@ class TurnSpecsTest(SourceTestCase):
         self.assertTrue(all(spec["anim"] == [] for spec in content))
         self.assertIsNone(playback_screen.page_out(playback_screen.Look("none", "none", 0.9)))
         _b, content, _p = self.turn("fade")
-        self.assertTrue(all(spec["anim"] == [("visible", "effect=fade start=0 end=100 time=900")] for spec in content))
+        self.assertTrue(all(spec["anim"] == [("conditional", "effect=fade start=0 end=100 time=900 condition=true")] for spec in content))
         self.assertIsNone(playback_screen.page_out(playback_screen.Look("fade", "none", 0.9)))  # the old one: at once
         _b, content, _p = self.turn("crossfade", transition=1.5)
-        self.assertTrue(all(spec["anim"] == [("visible", "effect=fade start=0 end=100 time=1500")] for spec in content))
+        self.assertTrue(all(spec["anim"] == [("conditional", "effect=fade start=0 end=100 time=1500 condition=true")] for spec in content))
         self.assertEqual(playback_screen.page_out(playback_screen.Look("crossfade", "none", 1.5)),
-                         ("hidden", "effect=fade start=100 end=0 time=1200"))  # a little quicker than the new one
+                         ("conditional", "effect=fade start=100 end=0 time=1200 condition=true"))  # a little quicker than the new one
         _b, _c, parts = self.turn("rise")
         self.assertEqual(parts["title"]["anim"], [
-            ("visible", "effect=fade start=0 end=100 time=900"),
-            ("visible", "effect=slide start=0,14 end=0,0 time=900 tween=cubic easing=out")])
+            ("conditional", "effect=fade start=0 end=100 time=900 condition=true"),
+            ("conditional", "effect=slide start=0,14 end=0,0 time=900 tween=cubic easing=out condition=true")])
         _b, _c, parts = self.turn("stagger")
-        delays = [parts[role]["anim"][0][1].partition("delay=")[2] for role in ("hero", "kicker", "title", "body")]
+        delays = [parts[role]["anim"][0][1].partition("delay=")[2].split()[:1] for role in
+                  ("hero", "kicker", "title", "body")]
+        delays = [delay[0] if delay else "" for delay in delays]
         self.assertEqual(delays, ["", "72", "144", "216"])  # one after another
         backing, content, _p = self.turn("sweep")
         self.assertNotIn("bar", [spec["role"] for spec in backing])  # the edge comes in with each page
@@ -510,21 +512,21 @@ class TurnSpecsTest(SourceTestCase):
         self.assertIn("effect=zoom start=100,0 end=100,100", bar["anim"][-1][1])
         _b, _c, parts = self.turn("zoom", stay_ms=15000)
         self.assertEqual(parts["hero"]["anim"][-1],
-                         ("visible", "effect=zoom start=97 end=100 center=auto time=15000"))  # while the page stays
+                         ("conditional", "effect=zoom start=97 end=100 center=auto time=15000 condition=true"))  # while the page stays
         _b, _c, parts = self.turn("zoom", which="lower")
         self.assertNotIn("hero", parts)  # below: no picture, a crossfade
 
     def test_each_colour_turn(self):
         _b, content, _p = self.turn(colour="wash")
         self.assertEqual((content[0]["role"], content[0]["color"]), ("wash", "accent"))  # under the page
-        self.assertEqual(content[0]["anim"], [("visible", "effect=fade start=0 end=16 time=378"),
-                                              ("visible", "effect=fade start=100 end=0 delay=378 time=882")])
+        self.assertEqual(content[0]["anim"], [("conditional", "effect=fade start=0 end=16 time=378 condition=true"),
+                                              ("conditional", "effect=fade start=100 end=0 delay=378 time=882 condition=true")])
         backing, content, _p = self.turn(colour="glow")
         glow = [spec for spec in backing if spec["role"] == "glow"]
         self.assertEqual([(spec["file"], spec["color"]) for spec in glow],
                          [(playback_screen.GLOW_IMAGE, "accent@35")])  # at rest, in the window
         self.assertEqual((content[0]["role"], content[0]["anim"][0][1]),
-                         ("glow", "effect=fade start=0 end=60 time=432"))  # brighter as a page turns
+                         ("glow", "effect=fade start=0 end=60 time=432 condition=true"))  # brighter as a page turns
         _b, content, _p = self.turn(colour="sheen")
         self.assertEqual((content[-1]["role"], content[-1]["file"]), ("sheen", playback_screen.SHEEN_IMAGE))  # over it
         backing, _c, _p = self.turn(colour="breathe")
@@ -533,12 +535,25 @@ class TurnSpecsTest(SourceTestCase):
                                                        "pulse=true")])
         _b, content, _p = self.turn(colour="artwork", art="E6381616")
         self.assertEqual((content[0]["role"], content[0]["color"], content[0]["anim"]),
-                         ("tint", "E6381616", [("visible", "effect=fade start=0 end=100 time=900")]))
+                         ("tint", "E6381616", [("conditional", "effect=fade start=0 end=100 time=900 condition=true")]))
         _b, content, _p = self.turn(colour="artwork", art="")
         self.assertNotIn("tint", [spec["role"] for spec in content])  # no colour found: the plain window
         card = self.turn(colour="artwork", art="E6381616")[0][0]
         tint = self.turn(colour="artwork", art="E6381616")[1][0]
         self.assertEqual([tint[key] for key in "xywh"], [card[key] for key in "xywh"])
+
+    def test_every_animation_is_one_kodi_plays_for_a_control_added_at_runtime(self):
+        # Kodi plays "visible" and "hidden" only when a skin condition changes, not for Control.setVisible (F73):
+        # every page turn and colour animation must be a conditional one that is always true.
+        for page in playback_screen.PAGE_TURNS:
+            for colour in playback_screen.COLOUR_TURNS:
+                backing, content, _p = self.turn(page, colour, art="E6381616", stay_ms=15000)
+                look = playback_screen.Look(page, colour, 0.9)
+                anims = [anim for spec in backing + content for anim in spec["anim"]]
+                anims += [playback_screen.page_out(look)] if playback_screen.page_out(look) else []
+                for event, attributes in anims:
+                    self.assertEqual(event, "conditional", (page, colour, attributes))
+                    self.assertIn(" condition=true", attributes, (page, colour))
 
     def test_the_glow_and_the_sheen_pictures_are_there(self):
         for path in (playback_screen.GLOW_IMAGE, playback_screen.SHEEN_IMAGE):
@@ -588,17 +603,34 @@ class TurnTest(ScreenCase):
         self.tick(UPPER)
         self.assertIs(self.screen.upper.controls[0], card)  # the window stays
         self.assertEqual(self.leaving(), old)  # the page before fades out under the new one
-        self.assertTrue(all(control.animations == [("hidden", "effect=fade start=100 end=0 time=720")]
-                            and not control.visible for control in old))
+        # Played from its start as it is set (Kodi plays "hidden" only when a skin condition changes, F73); the
+        # control stays visible while it fades.
+        self.assertTrue(all(control.animations == [("conditional", "effect=fade start=100 end=0 time=720 "
+                                                                   "condition=true")]
+                            and control.visible for control in old))
         self.assertTrue(set(old) <= set(kodi.window_controls[VIS]))
         new = self.screen.upper.content
-        self.assertTrue(all(control.animations == [("visible", "effect=fade start=0 end=100 time=900")]
+        self.assertTrue(all(control.animations == [("conditional", "effect=fade start=0 end=100 time=900 condition=true")]
                             for control in new))
         self.assertGreater(kodi.window_controls[VIS].index(new[0]), kodi.window_controls[VIS].index(old[-1]))
         self.tick()  # a second later it is gone
         self.assertEqual(self.leaving(), [])
         self.assertFalse(set(old) & set(kodi.window_controls[VIS]))
         self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))
+
+    def test_the_flashes_of_the_page_before_do_not_light_up_again(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        for colour, role in (("1", "wash"), ("3", "glow"), ("4", "sheen")):
+            kodi.settings["playback_screen_colour_turn"] = colour
+            self.tick(UPPER)  # a page with the flash
+            roles = dict(zip(self.screen.upper.content, self.screen.upper.roles))
+            flash = next(control for control, name in roles.items() if name == role)
+            self.tick(UPPER)
+            self.assertNotIn(flash, self.leaving(), role)  # dropped, not faded out from full again
+            self.assertNotIn(flash, kodi.window_controls[VIS], role)
+            self.assertTrue(self.leaving(), role)  # the page itself still fades out
 
     def test_without_animation_the_page_before_goes_at_once(self):
         kodi.settings["playback_screen_page_turn"] = "0"
