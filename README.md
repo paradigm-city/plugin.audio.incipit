@@ -25,7 +25,7 @@ A mix is made in three steps: **Source** (the sound engine's songs that sound al
 
 - **Screen**: everything of the playback screen: on or off, how many seconds a page stays above and below, how opaque the windows are (so Kodi's full-screen artwork shows through) and their text and artwork, how a page turns (page turn and colour / fill animations, and the transition time), and whether albums without a description in Kodi's library are looked up on the web
 - **Advanced**: the sound engine (automatic analysis, status, analyse now, stop, set-up) and Claude Code (CLI path, statistics)
-- **Logging**: one switch per area (General, Mixing, AI and checks, Radio, Discovery mode, Saved-mix checks). With a switch on, that area writes detailed messages to `kodi.log`, each line tagged with its area, e.g. `[plugin.audio.incipit] [radio] ...`. Errors and warnings are always logged. The AI area logs every request to the AI in full, with its answer.
+- **Logging**: one switch per area (General, Mixing, AI and checks, Radio, Discovery mode, Saved-mix checks, Playback screen). With a switch on, that area writes detailed messages to `kodi.log`, each line tagged with its area, e.g. `[plugin.audio.incipit] [radio] ...`. Errors and warnings are always logged. The AI area logs every request to the AI in full, with its answer.
 
 ## Prerequisites
 
