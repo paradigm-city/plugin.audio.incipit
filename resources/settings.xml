@@ -278,7 +278,7 @@
                 <setting id="playback_screen_lower_seconds" type="integer" label="30958" help="30959">
                     <level>0</level>
                     <default>60</default>
-                    <constraints><minimum>15</minimum><step>15</step><maximum>300</maximum></constraints>
+                    <constraints><minimum>15</minimum><step>5</step><maximum>300</maximum></constraints>
                     <dependencies>
                         <dependency type="enable" setting="playback_screen">true</dependency>
                     </dependencies>

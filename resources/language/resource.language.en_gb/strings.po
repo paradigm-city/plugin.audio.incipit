@@ -633,7 +633,7 @@ msgid "Seconds per page below"
 msgstr ""
 
 msgctxt "#30959"
-msgid "How long the window below (Context: the artist and the album, the music's background, the station's journey or the mix's story) shows a page before it turns to the next. A long description scrolls within that time; only one too long for it comes in parts, a page each. The two windows never turn at the same moment."
+msgid "How long the window below (Context: the artist and the album, the music's background, the station's journey or the mix's story) shows a page before it turns to the next, and up to 2 seconds more at random, so that the two windows don't fall into step. A long description scrolls within that time; only one too long for it comes in parts, a page each. The two windows never turn at the same moment."
 msgstr ""
 
 msgctxt "#30960"

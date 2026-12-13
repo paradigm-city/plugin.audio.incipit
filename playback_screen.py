@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -43,6 +44,7 @@ from logs import log_ai, log_general
 VISUALISATION_WINDOW = 12006  # Kodi's full-screen music screen (WINDOW_VISUALISATION)
 UPPER_SECONDS, LOWER_SECONDS = 15, 60  # how long a page stays by default (Settings > Screen: PlaybackScreen.pace)
 QUIET_SECONDS = 5  # the windows don't change within this time of each other
+LOWER_JITTER = 2.0  # each page below stays up to this much longer, at random: the windows never fall into step
 UPPER_ORDER = ("song", "judgement", "source", "sound", "up_next")
 LOWER_ORDER = ("artist", "album", "background", "era", "scene", "journey", "refills", "history")
 
@@ -800,6 +802,7 @@ class PageWindow:
         self.which = which
         self.pages: list[dict] = []
         self.kind, self.index, self.shown_ts, self.controls = "", 0, 0.0, []
+        self.extra = 0.0  # seconds this page stays beyond the pace set (LOWER_JITTER, below only)
 
 
 class PlaybackScreen:
@@ -856,7 +859,8 @@ class PlaybackScreen:
             self.album_pending = not first and arrived == album_key(album_facts())
         upper_due = first or new_song or (now - self.upper.shown_ts >= upper_seconds
                                           and now - self.lower.shown_ts >= QUIET_SECONDS)
-        lower_due = (first or self.lower_restart or self.album_pending or now - self.lower.shown_ts >= lower_seconds
+        lower_due = (first or self.lower_restart or self.album_pending
+                     or now - self.lower.shown_ts >= lower_seconds + self.lower.extra
                      or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
         if not upper_due and not lower_due:
             return
@@ -887,7 +891,7 @@ class PlaybackScreen:
                 index = 0
             elif arrived:  # the note about the album that plays came in from the web: shown at once
                 index, why = album_at, "the album's note came in from the web"
-            elif now - self.lower.shown_ts < lower_seconds and self.lower.controls:
+            elif now - self.lower.shown_ts < lower_seconds + self.lower.extra and self.lower.controls:
                 return  # a new song, but nothing of it to show below: the page stays its time
             else:
                 index = self.next_index(self.lower, lower)
@@ -932,6 +936,7 @@ class PlaybackScreen:
     def show(self, window: PageWindow, pages: list[dict], index: int, now: float, why: str = "") -> None:
         self.remove(window)
         window.pages, window.shown_ts = pages, now
+        window.extra = random.uniform(0, LOWER_JITTER) if window.which == "lower" else 0.0
         if not pages:
             window.kind, window.index = "", 0
             return
@@ -980,7 +985,10 @@ class PlaybackScreen:
         log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
                     f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
                     f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
-                    + (f", {why}" if why else "") + scrolled + f"; {len(controls)} controls.")
+                    + (f", {why}" if why else "") + scrolled
+                    + (f"; stays {self.pace_seconds[1] + window.extra:.1f} s ({self.pace_seconds[1]} s and "
+                       f"{window.extra:.1f} s at random)" if window.which == "lower" and self.pace_seconds else "")
+                    + f"; {len(controls)} controls.")
 
     def remove(self, window: PageWindow | None = None) -> None:
         for each in [window] if window else [self.upper, self.lower]:
