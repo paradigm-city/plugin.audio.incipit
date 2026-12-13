@@ -60,8 +60,10 @@ KICKER_CHAR = 14  # about how wide a character of the kicker is (bold capitals):
 # A text longer than the window below scrolls (Kodi's text box scrolls itself) instead of being cut into many pages:
 # it stands still a moment, moves up a line at a time, and its end stays a moment before the page turns. Only a text
 # too long to scroll by within a page's time (Settings > Screen) comes in parts, each scrolled by within that time.
-SCROLL_DELAY, SCROLL_END = 6, 6  # seconds: before the text moves, and its end before the page turns
-SCROLL_LINE_FAST, SCROLL_LINE_SLOW = 2.5, 4.0  # seconds a line takes at most and at least (what can be read)
+# Measured by the listener (2026-12-13): 4 lines read 6 times over in 15 s, about 0.6 s a line; a line a second at the
+# fastest leaves room. The pause before the text moves is about the time to read the lines first shown.
+SCROLL_DELAY, SCROLL_END = 3, 2  # seconds: before the text moves, and its end before the page turns
+SCROLL_LINE_FAST, SCROLL_LINE_SLOW = 1.0, 2.0  # seconds a line takes at the fastest and the slowest
 WRAP_CHARS = BODY_CHARS - 6  # a scrolled text's lines counted on the safe side (Kodi wraps at words)
 FADE_IN = [("visible", "effect=fade start=0 end=100 time=500")]
 
@@ -357,13 +359,19 @@ def scroll_timing(body: str, visible: int, seconds: int) -> tuple[int, int, int]
     if lines <= visible:
         return None
     line = (seconds - SCROLL_DELAY - SCROLL_END) / (lines - visible)
-    return SCROLL_DELAY * 1000, int(1000 * min(SCROLL_LINE_SLOW, max(1.0, line))), SCROLL_END * 1000
+    return SCROLL_DELAY * 1000, int(1000 * min(SCROLL_LINE_SLOW, max(SCROLL_LINE_FAST, line))), SCROLL_END * 1000
 
 
 def text_pages(kind: str, kicker: str, title: str, text: str, source: str, seconds: int = LOWER_SECONDS) -> list[dict]:
     """A text for the window below: one page that scrolls; only a text too long to scroll by within a page's time
-    (seconds) in parts, each a page. The meta line tells where it comes from."""
-    parts = chunks(text, scroll_lines(seconds, lower_visible_lines(title)), WRAP_CHARS)
+    (seconds) in parts, each a page, as even in length as the sentences allow (not a full part and a short rest). The
+    meta line tells where it comes from."""
+    most = scroll_lines(seconds, lower_visible_lines(title))
+    parts = chunks(text, most, WRAP_CHARS)
+    if len(parts) > 1:
+        even = -(-sum(lines_needed(part, WRAP_CHARS) for part in parts) // len(parts))
+        parts = next(fewer for fewer in (chunks(text, limit, WRAP_CHARS) for limit in range(even, most + 1))
+                     if len(fewer) <= len(parts))
     return [dict(page(kind, kicker, title, part, source + (f" · {number} of {len(parts)}" if len(parts) > 1 else "")),
                  part=number) for number, part in enumerate(parts, start=1)]
 
