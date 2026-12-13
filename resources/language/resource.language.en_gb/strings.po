@@ -651,3 +651,75 @@ msgstr ""
 msgctxt "#30963"
 msgid "How opaque the content of both windows is: the headlines, the texts, the small print, the headings above them, the page dots and the artwork above. Lower lets it blend in with what is behind it."
 msgstr ""
+
+msgctxt "#30964"
+msgid "Page turn animation"
+msgstr ""
+
+msgctxt "#30965"
+msgid "How a window turns to its next page: at once, the new page fading in, a crossfade (the old page fades out while the new one fades in), the new page rising gently into place, its parts rising one after another, the coloured edge sweeping in with it, or a crossfade with the picture above slowly growing while its page stays."
+msgstr ""
+
+msgctxt "#30966"
+msgid "Colour / fill animation"
+msgstr ""
+
+msgctxt "#30967"
+msgid "What the window's colour does as a page turns: nothing, a faint wash of the skin's highlight colour, the window taking a dark shade of the picture's colour, a soft glow of the highlight colour from the corner that brightens at each turn, a faint diagonal sheen, or a coloured edge that slowly brightens and dims all the time."
+msgstr ""
+
+msgctxt "#30968"
+msgid "Transition time (seconds)"
+msgstr ""
+
+msgctxt "#30969"
+msgid "How long a page turn takes. The page before fades out a little quicker than the new one comes in."
+msgstr ""
+
+msgctxt "#30970"
+msgid "No animation"
+msgstr ""
+
+msgctxt "#30971"
+msgid "Fade in"
+msgstr ""
+
+msgctxt "#30972"
+msgid "Crossfade"
+msgstr ""
+
+msgctxt "#30973"
+msgid "Fade with a short rise"
+msgstr ""
+
+msgctxt "#30974"
+msgid "Staggered reveal"
+msgstr ""
+
+msgctxt "#30975"
+msgid "Rise with accent sweep"
+msgstr ""
+
+msgctxt "#30976"
+msgid "Crossfade with slow zoom"
+msgstr ""
+
+msgctxt "#30977"
+msgid "Highlight wash"
+msgstr ""
+
+msgctxt "#30978"
+msgid "Window takes the artwork's colour"
+msgstr ""
+
+msgctxt "#30979"
+msgid "Gradient fill with a glow"
+msgstr ""
+
+msgctxt "#30980"
+msgid "Sheen"
+msgstr ""
+
+msgctxt "#30981"
+msgid "Breathing edge"
+msgstr ""

@@ -302,6 +302,52 @@
                     </dependencies>
                     <control type="slider" format="percentage"><popup>false</popup></control>
                 </setting>
+                <setting id="playback_screen_page_turn" type="integer" label="30964" help="30965">
+                    <level>0</level>
+                    <default>2</default>
+                    <constraints>
+                        <options>
+                            <option label="30970">0</option>
+                            <option label="30971">1</option>
+                            <option label="30972">2</option>
+                            <option label="30973">3</option>
+                            <option label="30974">4</option>
+                            <option label="30975">5</option>
+                            <option label="30976">6</option>
+                        </options>
+                    </constraints>
+                    <dependencies>
+                        <dependency type="enable" setting="playback_screen">true</dependency>
+                    </dependencies>
+                    <control type="spinner" format="string"/>
+                </setting>
+                <setting id="playback_screen_colour_turn" type="integer" label="30966" help="30967">
+                    <level>0</level>
+                    <default>0</default>
+                    <constraints>
+                        <options>
+                            <option label="30970">0</option>
+                            <option label="30977">1</option>
+                            <option label="30978">2</option>
+                            <option label="30979">3</option>
+                            <option label="30980">4</option>
+                            <option label="30981">5</option>
+                        </options>
+                    </constraints>
+                    <dependencies>
+                        <dependency type="enable" setting="playback_screen">true</dependency>
+                    </dependencies>
+                    <control type="spinner" format="string"/>
+                </setting>
+                <setting id="playback_screen_transition" type="number" label="30968" help="30969">
+                    <level>0</level>
+                    <default>0.9</default>
+                    <constraints><minimum>0.5</minimum><step>0.1</step><maximum>2.0</maximum></constraints>
+                    <dependencies>
+                        <dependency type="enable" setting="playback_screen">true</dependency>
+                    </dependencies>
+                    <control type="slider" format="number"><popup>false</popup></control>
+                </setting>
                 <setting id="playback_screen_album_web" type="boolean" label="30954" help="30955">
                     <level>0</level>
                     <default>true</default>

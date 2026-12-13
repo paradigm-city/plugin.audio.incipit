@@ -22,22 +22,29 @@ Nothing about what the listener won't hear: no songs the checks turned down or t
 Settings > Screen, everything of the screen: on or off ("playback_screen"), how long a page stays above and below
 ("playback_screen_upper_seconds", "playback_screen_lower_seconds"), how opaque the windows are, so that Kodi's
 full-screen artwork or visualisation shows through ("playback_screen_opacity"), how opaque their text and the
-artwork above are ("playback_screen_content_opacity"), and whether albums are looked up on the web
-("playback_screen_album_web").
+artwork above are ("playback_screen_content_opacity"), how a page turns ("playback_screen_page_turn":
+none, fade in, crossfade, rise, staggered, rise with the edge sweeping, crossfade with a slow zoom), what the
+window's colour does then ("playback_screen_colour_turn": none, a wash of the highlight colour, the artwork's colour,
+a glow, a sheen, a breathing edge) and in how long ("playback_screen_transition"), and whether albums are looked up
+on the web ("playback_screen_album_web"). The windows' card stays while a page turns; only what is on it changes.
 """
 
 from __future__ import annotations
 
 import json
+import colorsys
 import os
 import random
 import re
 import threading
 import time
+from collections import namedtuple
+from urllib.parse import unquote
 
 import xbmc
 import xbmcaddon
 import xbmcgui
+import xbmcvfs
 
 from logs import log_ai, log_general
 
@@ -71,11 +78,29 @@ KICKER_CHAR = 14  # about how wide a character of the kicker is (bold capitals):
 SCROLL_DELAY, SCROLL_END = 3, 2  # seconds: before the text moves, and its end before the page turns
 SCROLL_LINE_FAST, SCROLL_LINE_SLOW = 1.0, 2.0  # seconds a line takes at the fastest and the slowest
 WRAP_CHARS = BODY_CHARS - 6  # a scrolled text's lines counted on the safe side (Kodi wraps at words)
-FADE_IN = [("visible", "effect=fade start=0 end=100 time=500")]
 
 MEDIA = os.path.join(xbmcaddon.Addon().getAddonInfo("path"), "resources", "skins", "Default", "media")
 WHITE = os.path.join(MEDIA, "musicip-white.png")
 DOT_IMAGE = os.path.join(MEDIA, "incipit-dot.png")  # tools/make_dot.py
+GLOW_IMAGE = os.path.join(MEDIA, "incipit-glow.png")  # tools/make_glow.py
+SHEEN_IMAGE = os.path.join(MEDIA, "incipit-sheen.png")  # tools/make_glow.py
+
+# How a page turns (Settings > Screen; the listener chose them from samples, 2026-12-13). Kodi can't blend one colour
+# into another: every effect is a layer that fades, slides or zooms.
+PAGE_TURNS = ("none", "fade", "crossfade", "rise", "stagger", "sweep", "zoom")  # the setting's options, in order
+COLOUR_TURNS = ("none", "wash", "artwork", "glow", "sheen", "breathe")  # the same
+TURN_NAMES = {"none": "no animation", "fade": "fade in", "crossfade": "crossfade", "rise": "fade with a short rise",
+              "stagger": "staggered reveal", "sweep": "rise with accent sweep", "zoom": "crossfade with slow zoom",
+              "wash": "highlight wash", "artwork": "the artwork's colour", "glow": "gradient fill with a glow",
+              "sheen": "sheen", "breathe": "breathing edge"}
+PAGE_TURN, COLOUR_TURN, TRANSITION = 2, 0, 0.9  # by default: crossfade, no colour animation, 0.9 s
+RISE = 14  # pixels a page rises while it comes in
+STAGGER = 0.08  # share of the transition time between the parts of a page coming in one after another
+OUT_SHARE = 0.8  # the old page fades out within this share of the transition time
+ZOOM_FROM = 97  # per cent: the picture above grows to its size while its page stays (so it stays in the window)
+WASH_PEAK, GLOW_PEAK, GLOW_REST = 16, 60, 35  # per cent: the wash at its strongest; the glow at a turn, and at rest
+BREATHE_MS, BREATHE_LOW = 2600, 45  # the breathing edge: ms from bright to dim, and how dim (per cent)
+ART_BRIGHTNESS, ART_SATURATION = 0.22, 0.6  # the artwork's colour on the window: dark, not loud
 
 
 def page(kind: str, kicker: str, title: str, body: str = "", meta: str = "", image: str = "") -> dict:
@@ -720,11 +745,12 @@ def dots(right: int, y: int, index: int, count: int, room: int = COLUMN_WIDTH) -
     step = next((step for step in (DOT_STEP, DOT_STEP_TIGHT) if (count - 1) * step + DOT <= room), 0)
     if not step:
         return [{"type": "label", "x": right - room, "y": y - (LINE["kicker"] - DOT) // 2, "w": room,
-                 "h": LINE["kicker"], "font": FONTS["kicker"], "color": TEXT_META, "align": "right",
+                 "h": LINE["kicker"], "font": FONTS["kicker"], "color": TEXT_META, "align": "right", "role": "dots",
                  "text": f"{index + 1} / {count}"}]
     left = right - (count - 1) * step - DOT
     return [{"type": "image", "x": left + number * step, "y": y, "w": DOT, "h": DOT, "file": DOT_IMAGE,
-             "color": "accent" if number == index else TEXT_META, "dot": True} for number in range(count)]
+             "color": "accent" if number == index else TEXT_META, "dot": True, "role": "dots"}
+            for number in range(count)]
 
 
 def upper_height() -> int:
@@ -759,17 +785,17 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     y = TOP if upper else TOP + upper_height() + GAP
     height = upper_height() if upper else lower_height()
     specs = [{"type": "image", "x": x, "y": y, "w": w, "h": height, "file": WHITE,
-              "color": card_colour(opacity)},
-             {"type": "image", "x": x, "y": y, "w": 6, "h": height, "file": WHITE, "color": "accent"}]
+              "color": card_colour(opacity), "role": "card"},
+             {"type": "image", "x": x, "y": y, "w": 6, "h": height, "file": WHITE, "color": "accent", "role": "bar"}]
     cy = y
     if upper:
         if image:
             specs.append({"type": "image", "x": x + 6, "y": y, "w": w - 6, "h": HERO_HEIGHT, "file": image,
-                          "aspect": 1, "hero": True})
+                          "aspect": 1, "hero": True, "role": "hero"})
         cy += HERO_HEIGHT
     cy += PAD
     specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
-                  "color": "accent", "text": f"[B]{item['kicker'].upper()}[/B]"})
+                  "color": "accent", "text": f"[B]{item['kicker'].upper()}[/B]", "role": "kicker"})
     room = inner - len(item["kicker"]) * KICKER_CHAR - 2 * GAP
     specs += dots(x + w - PAD, cy + (LINE["kicker"] - DOT) // 2, index, count, room)
     cy += LINE["kicker"]
@@ -777,22 +803,147 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     title = shorten(item["title"], 2 * chars)
     title_lines = 2 if len(title) > chars else 1
     specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": title_lines * line, "font": FONTS[font],
-                  "color": TEXT, "text": title})
+                  "color": TEXT, "text": title, "role": "title"})
     cy += title_lines * line + 6
     visible = UPPER_BODY_LINES if upper else LOWER_BODY_LINES + 2 - title_lines
     scroll = None if upper else scroll_timing(item.get("body") or "", visible, seconds)
     if scroll:  # the whole text in a box as high as the window shows; Kodi's text box scrolls it
         specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": visible * LINE["body"],
                       "font": FONTS["body"], "color": TEXT_BODY, "text": str(item["body"]).strip(),
-                      "scroll": scroll})
+                      "scroll": scroll, "role": "body"})
     elif body := fit_lines(item.get("body") or "", visible):
         lines = sum(max(1, -(-len(part) // BODY_CHARS)) for part in body.splitlines())
         specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": lines * LINE["body"],
-                      "font": FONTS["body"], "color": TEXT_BODY, "text": body})
+                      "font": FONTS["body"], "color": TEXT_BODY, "text": body, "role": "body"})
     if item.get("meta"):
         specs.append({"type": "label", "x": x + PAD, "y": y + height - PAD - LINE["meta"], "w": inner,
-                      "h": LINE["meta"], "font": FONTS["meta"], "color": TEXT_META, "text": item["meta"]})
+                      "h": LINE["meta"], "font": FONTS["meta"], "color": TEXT_META, "text": item["meta"],
+                      "role": "meta"})
     return specs
+
+
+Look = namedtuple("Look", "page colour transition")  # how a page turns: PAGE_TURNS, COLOUR_TURNS, seconds
+STEPS = {"hero": 0, "kicker": 1, "dots": 1, "title": 2, "body": 3, "meta": 3}  # the staggered reveal's order
+
+
+def fade_in(ms: int, delay: int = 0) -> tuple[str, str]:
+    return "visible", f"effect=fade start=0 end=100 time={ms}" + (f" delay={delay}" if delay else "")
+
+
+def rise_in(ms: int, delay: int = 0) -> tuple[str, str]:
+    return ("visible", f"effect=slide start=0,{RISE} end=0,0 time={ms} tween=cubic easing=out"
+            + (f" delay={delay}" if delay else ""))
+
+
+def flash(peak: int, ms: int) -> list[tuple[str, str]]:
+    """Up to peak per cent in the first third of ms, then gone (Kodi multiplies the two fades)."""
+    rise = round(ms * 0.3)
+    return [("visible", f"effect=fade start=0 end={peak} time={rise}"),
+            ("visible", f"effect=fade start=100 end=0 delay={rise} time={ms - rise}")]
+
+
+def page_out(look: Look) -> tuple[str, str] | None:
+    """How the old page goes while the new one comes in: fading out (a crossfade), or None: at once."""
+    if look.page in ("none", "fade"):
+        return None
+    return "hidden", f"effect=fade start=100 end=0 time={round(OUT_SHARE * look.transition * 1000)}"
+
+
+def turn_specs(specs: list[dict], look: Look, art: str = "", stay_ms: int = 0) -> tuple[list[dict], list[dict]]:
+    """The window's controls (window_layout) as (backing, content), each spec with its animations ("anim": (event,
+    attributes) for Kodi). The backing is the window itself: the card, the glow at rest, the edge (unless it sweeps in
+    with each page); it stays while pages turn. The content is the page: the layers of the colour animation under it
+    (art: the artwork's colour as AARRGGBB, for "artwork"), then the page, each part coming in as look says; the sheen
+    over it. stay_ms: how long the page stays (the slow zoom takes that long). Pure, so it can be tested."""
+    ms = round(look.transition * 1000)
+    card = next(spec for spec in specs if spec["role"] == "card")
+    bar = next(spec for spec in specs if spec["role"] == "bar")
+    whole = {key: card[key] for key in ("x", "y", "w", "h")}
+    breathing = ([("conditional", f"effect=fade start=100 end={BREATHE_LOW} time={BREATHE_MS} condition=true "
+                                  "pulse=true")] if look.colour == "breathe" else [])
+    backing = [dict(card, anim=[])]
+    if look.colour == "glow":
+        backing.append(dict(whole, type="image", file=GLOW_IMAGE, color=f"accent@{GLOW_REST}", role="glow", anim=[]))
+    layers = []
+    if look.colour == "artwork" and art:
+        layers.append(dict(whole, type="image", file=WHITE, color=art, role="tint", anim=[fade_in(ms)]))
+    elif look.colour == "wash":
+        layers.append(dict(whole, type="image", file=WHITE, color="accent", role="wash",
+                           anim=flash(WASH_PEAK, round(1.4 * ms))))
+    elif look.colour == "glow":
+        layers.append(dict(whole, type="image", file=GLOW_IMAGE, color="accent", role="glow",
+                           anim=flash(GLOW_PEAK, round(1.6 * ms))))
+    if look.page == "sweep":  # the edge draws itself anew from the top with each page
+        layers.append(dict(bar, anim=breathing + [
+            ("visible", f"effect=zoom start=100,0 end=100,100 center={bar['x']},{bar['y']} time={ms} tween=cubic "
+                        "easing=out")]))
+    else:
+        backing.append(dict(bar, anim=breathing))
+    content = []
+    for spec in specs:
+        if spec["role"] in ("card", "bar"):
+            continue
+        delay = round(STAGGER * ms * STEPS.get(spec["role"], 3)) if look.page == "stagger" else 0
+        anim = {"none": [], "fade": [fade_in(ms)], "crossfade": [fade_in(ms)], "zoom": [fade_in(ms)]}.get(
+            look.page, [fade_in(ms, delay), rise_in(ms, delay)])
+        if look.page == "zoom" and spec["role"] == "hero" and stay_ms:
+            anim = anim + [("visible", f"effect=zoom start={ZOOM_FROM} end=100 center=auto time={stay_ms}")]
+        content.append(dict(spec, anim=anim))
+    if look.colour == "sheen":
+        content.append(dict(whole, type="image", file=SHEEN_IMAGE, color="FFFFFFFF", role="sheen",
+                            anim=flash(100, round(1.4 * ms))))
+    return backing, layers + content
+
+
+ARTWORK_COLOURS: dict = {}  # picture -> its colour on the window ("RRGGBB", "" for none), kept while the service runs
+
+
+def readable_picture(path: str) -> str:
+    """A file the picture can be read from: the path itself, the file inside Kodi's image:// address, or the copy in
+    Kodi's thumbnail cache (embedded covers); "" when none is there."""
+    if not path:
+        return ""
+    candidates = [path]
+    if path.startswith("image://"):
+        candidates.append(unquote(path[len("image://"):].rstrip("/")))
+    cache_name = getattr(xbmc, "getCacheThumbName", None)
+    if cache_name:
+        try:
+            name = os.path.splitext(cache_name(path))[0]
+            candidates += [xbmcvfs.translatePath(f"special://thumbnails/{name[0]}/{name}{ext}")
+                           for ext in (".jpg", ".png")]
+        except Exception:
+            pass
+    return next((candidate for candidate in candidates if candidate and os.path.isfile(candidate)), "")
+
+
+def artwork_colour(path: str) -> str:
+    """The picture's main colour, made dark and quiet for the window ("RRGGBB"), the colourful pixels counting most;
+    "" for a picture without colour (black and white) or one that can't be read (or without Pillow)."""
+    if path in ARTWORK_COLOURS:
+        return ARTWORK_COLOURS[path]
+    colour, why = "", ""
+    readable = readable_picture(path)
+    try:
+        from PIL import Image
+        with Image.open(readable) as picture:
+            small = picture.convert("RGB").resize((24, 24))  # getpixel: in old and new Pillow alike
+            pixels = [small.getpixel((x, y)) for y in range(24) for x in range(24)]
+        weights = [(colorsys.rgb_to_hsv(*(value / 255 for value in pixel)), pixel) for pixel in pixels]
+        total = sum(saturation * value for (_hue, saturation, value), _pixel in weights)
+        if total / len(pixels) < 0.06:
+            why = "hardly any colour in it"
+        else:
+            red, green, blue = (sum(pixel[channel] * saturation * value for (_h, saturation, value), pixel in weights)
+                                / total / 255 for channel in range(3))
+            hue, saturation, _value = colorsys.rgb_to_hsv(red, green, blue)
+            colour = "".join(f"{round(255 * part):02X}" for part in
+                             colorsys.hsv_to_rgb(hue, min(ART_SATURATION, saturation), ART_BRIGHTNESS))
+    except Exception as exc:
+        why = f"not readable ({exc})" if readable else "no file of it found"
+    ARTWORK_COLOURS[path] = colour
+    log_general(f"Playback screen: the artwork's colour of {path}: " + (f"#{colour}." if colour else f"none, {why}."))
+    return colour
 
 
 class PageWindow:
@@ -801,8 +952,19 @@ class PageWindow:
     def __init__(self, which: str):
         self.which = which
         self.pages: list[dict] = []
-        self.kind, self.index, self.shown_ts, self.controls = "", 0, 0.0, []
+        self.kind, self.index, self.shown_ts = "", 0, 0.0
         self.extra = 0.0  # seconds this page stays beyond the pace set (LOWER_JITTER, below only)
+        self.backing: list = []  # the window itself (the card, ...): stays while pages turn
+        self.backing_key = ""  # what the backing was made of: drawn anew when that changes
+        self.content: list = []  # the page on it
+        self.roles: list = []  # what each of the content's controls is (window_layout's "role")
+        self.leaving: list = []  # the page before, while it fades out
+        self.leaving_until = 0.0  # when that is removed
+
+    @property
+    def controls(self) -> list:
+        """The window and its page (not the page that is leaving)."""
+        return self.backing + self.content
 
 
 class PlaybackScreen:
@@ -819,16 +981,21 @@ class PlaybackScreen:
         self.pace_seconds: tuple = ()  # how long a page stays above and below, as last logged
         self.opacity: int | None = None  # how opaque the windows are (per cent), as last logged
         self.content_opacity: int | None = None  # how opaque their text and artwork are (per cent), as last logged
+        self.turn: Look | None = None  # how a page turns, as last logged
         self.song, self.window, self.accent = "", None, "FF4A90D9"
         self.lower_restart = False
         self.lower_about: tuple = ()  # the artist or album whose description is below
 
     @property
     def controls(self) -> list:
-        return self.upper.controls + self.lower.controls
+        return self.upper.controls + self.upper.leaving + self.lower.controls + self.lower.leaving
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
+        for window in (self.upper, self.lower):  # the page before has faded out
+            if window.leaving and now >= window.leaving_until:
+                self.drop(window.leaving)
+                window.leaving = []
         plugin = self.plugin_loader()
         if not plugin.get_setting_bool("playback_screen", True):
             if not self.turned_off:
@@ -926,6 +1093,23 @@ class PlaybackScreen:
                         f"the kicker, the dots and the artwork above {faded('FFFFFFFF', text)}; Settings > Screen)"
                         + (f"; before {self.content_opacity} %." if self.content_opacity is not None else "."))
             self.content_opacity = text
+        page = plugin.get_setting_int("playback_screen_page_turn", 2)
+        colour = plugin.get_setting_int("playback_screen_colour_turn", 0)
+        try:
+            transition = float(plugin.get_setting("playback_screen_transition", "0.9"))
+        except (TypeError, ValueError):
+            transition = TRANSITION
+        turn = Look(PAGE_TURNS[page] if 0 <= page < len(PAGE_TURNS) else PAGE_TURNS[PAGE_TURN],
+                    COLOUR_TURNS[colour] if 0 <= colour < len(COLOUR_TURNS) else COLOUR_TURNS[COLOUR_TURN],
+                    round(min(2.0, max(0.5, transition)), 1))
+        if turn != self.turn:
+            log_general(f"Playback screen: a page turns with {TURN_NAMES[turn.page]}, its colour with "
+                        f"{TURN_NAMES[turn.colour]}, in {turn.transition:.1f} s" + (
+                            f" (the old page fades out in {OUT_SHARE * turn.transition:.1f} s)"
+                            if page_out(turn) else "") + " (Settings > Screen)"
+                        + (f"; before {TURN_NAMES[self.turn.page]}, {TURN_NAMES[self.turn.colour]}, "
+                           f"{self.turn.transition:.1f} s." if self.turn else "."))
+            self.turn = turn
         return opacity, text
 
     @staticmethod
@@ -934,10 +1118,12 @@ class PlaybackScreen:
         return (keys.index(window.kind) + 1) % len(pages) if window.kind in keys else 0
 
     def show(self, window: PageWindow, pages: list[dict], index: int, now: float, why: str = "") -> None:
-        self.remove(window)
+        """The page on the window: the window itself stays (drawn anew only when what it is made of changed), the
+        page before goes as the page turn says (fading out, or at once), the new one comes in."""
         window.pages, window.shown_ts = pages, now
         window.extra = random.uniform(0, LOWER_JITTER) if window.which == "lower" else 0.0
         if not pages:
+            self.remove(window)
             window.kind, window.index = "", 0
             return
         window.kind, window.index = page_key(pages[index]), index
@@ -945,17 +1131,74 @@ class PlaybackScreen:
         # that added them (removed through another one, they stayed on the screen in the prototype's first test).
         kodi_window = self.window = self.window or xbmcgui.Window(VISUALISATION_WINDOW)
         width = kodi_window.getWidth() or 1920
-        image = pages[index].get("image") or (xbmc.getInfoLabel("MusicPlayer.Cover") if window.which == "upper"
-                                              else "")
+        cover = xbmc.getInfoLabel("MusicPlayer.Cover")
+        image = pages[index].get("image") or (cover if window.which == "upper" else "")
         seconds = self.pace_seconds[1] if self.pace_seconds else LOWER_SECONDS
-        specs = window_layout(width, window.which, pages[index], index, len(pages), image, seconds,
-                              OPACITY if self.opacity is None else self.opacity)
-        controls, texts, scrolled = [], [], ""
+        opacity = OPACITY if self.opacity is None else self.opacity
+        look = self.turn or Look(PAGE_TURNS[PAGE_TURN], COLOUR_TURNS[COLOUR_TURN], TRANSITION)
+        art = ""
+        if look.colour == "artwork":  # the picture above, or the song's cover below
+            shade = artwork_colour(image or cover)
+            art = f"{card_colour(opacity)[:2]}{shade}" if shade else ""
+        stay = (self.pace_seconds[0] if window.which == "upper" else seconds) if self.pace_seconds else 0
+        backing, content = turn_specs(window_layout(width, window.which, pages[index], index, len(pages), image,
+                                                    seconds, opacity), look, art, 1000 * stay)
+        key = json.dumps([backing, self.accent], sort_keys=True)
+        out = page_out(look)
+        fresh = key != window.backing_key or not window.backing
+        if fresh:  # the window anew: nothing to turn from
+            self.remove(window)
+            window.backing, window.backing_key = self.build(kodi_window, backing)[0], key
+        elif window.content:  # the page before goes
+            self.drop(window.leaving)
+            keep = [control for control, role in zip(window.content, window.roles) if out or role == "tint"]
+            self.drop([control for control in window.content if control not in keep])
+            for control in keep:  # under the new page: it comes in over them
+                control.setAnimations([out] if out else [])
+                if out:
+                    control.setVisible(False)
+            window.leaving = keep
+            window.leaving_until = now + look.transition + 0.1
+        window.content, texts = self.build(kodi_window, content)
+        window.roles = [spec["role"] for spec in content]
+        scrolled = ""
+        for control, text, scroll in texts:
+            control.setText(text)
+            if scroll:  # Kodi moves it: ms before it moves, ms a line takes, ms its end stays
+                control.autoScroll(*scroll)
+                scrolled = (f"; its text scrolls ({lines_needed(text, WRAP_CHARS)} lines, about "
+                            f"{len(text)} characters: still {scroll[0] // 1000} s, a line every "
+                            f"{scroll[1] / 1000:.1f} s, its end stays {scroll[2] // 1000} s)")
+        for control, spec in zip((window.backing if fresh else []) + window.content,
+                                 (backing if fresh else []) + content):
+            if spec["anim"]:
+                control.setAnimations(spec["anim"])
+                control.setVisible(False)  # the animations start as it shows
+                control.setVisible(True)
+        log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
+                    f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
+                    f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
+                    + (f", {why}" if why else "") + scrolled
+                    + (f"; stays {self.pace_seconds[1] + window.extra:.1f} s ({self.pace_seconds[1]} s and "
+                       f"{window.extra:.1f} s at random)" if window.which == "lower" and self.pace_seconds else "")
+                    + f"; comes in with {TURN_NAMES[look.page]}"
+                    + (f" and {TURN_NAMES[look.colour]}" if look.colour != "none" else "") + f" ({look.transition:.1f} s"
+                    + (f", the window's colour #{art[2:]}" if art else "") + ")"
+                    + (f", over the page before ({len(window.leaving)} controls leaving)" if window.leaving else "")
+                    + f"; {len(window.controls)} controls.")
+
+    def build(self, kodi_window, specs: list[dict]) -> tuple[list, list]:
+        """Kodi's controls for the specs, added to the window: (the controls, [(text box, its text, its scroll)])."""
+        controls, texts = [], []
+        content_opacity = CONTENT_OPACITY if self.content_opacity is None else self.content_opacity
         for spec in specs:
-            color = self.accent if spec.get("color") == "accent" else spec.get("color")
+            color = spec.get("color")
+            if color == "accent":
+                color = self.accent
+            elif str(color).startswith("accent@"):
+                color = faded(self.accent, int(color.split("@")[1]))
             if spec["type"] != "image" or spec.get("dot") or spec.get("hero"):  # the text, the dots, the artwork
-                color = faded(color or "FFFFFFFF",
-                              CONTENT_OPACITY if self.content_opacity is None else self.content_opacity)
+                color = faded(color or "FFFFFFFF", content_opacity)
             if spec["type"] == "image":  # Kodi takes no colorDiffuse=None: a picture is passed without one
                 tint = {"colorDiffuse": color} if color else {}
                 control = xbmcgui.ControlImage(spec["x"], spec["y"], spec["w"], spec["h"], spec["file"],
@@ -969,36 +1212,22 @@ class PlaybackScreen:
                                                  textColor=color)
                 texts.append((control, spec["text"], spec.get("scroll")))
             controls.append(control)
-        kodi_window.addControls(controls)
-        for control, text, scroll in texts:
-            control.setText(text)
-            if scroll:  # Kodi moves it: ms before it moves, ms a line takes, ms its end stays
-                control.autoScroll(*scroll)
-                scrolled = (f"; its text scrolls ({lines_needed(text, WRAP_CHARS)} lines, about "
-                            f"{len(text)} characters: still {scroll[0] // 1000} s, a line every "
-                            f"{scroll[1] / 1000:.1f} s, its end stays {scroll[2] // 1000} s)")
-        for control in controls[2:]:  # the page fades in; the window itself stays
-            control.setAnimations(FADE_IN)
-            control.setVisible(False)
-            control.setVisible(True)
-        window.controls = controls
-        log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
-                    f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
-                    f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
-                    + (f", {why}" if why else "") + scrolled
-                    + (f"; stays {self.pace_seconds[1] + window.extra:.1f} s ({self.pace_seconds[1]} s and "
-                       f"{window.extra:.1f} s at random)" if window.which == "lower" and self.pace_seconds else "")
-                    + f"; {len(controls)} controls.")
+        if controls:
+            kodi_window.addControls(controls)
+        return controls, texts
+
+    def drop(self, controls: list) -> None:
+        if not controls:
+            return
+        try:
+            self.window.removeControls(controls)
+        except Exception as exc:  # Kodi unloads the window when it is left: its controls are gone with it
+            log_general(f"Playback screen: the controls were gone already ({exc}).", xbmc.LOGWARNING)
 
     def remove(self, window: PageWindow | None = None) -> None:
         for each in [window] if window else [self.upper, self.lower]:
-            if not each.controls:
-                continue
-            try:
-                self.window.removeControls(each.controls)
-            except Exception as exc:  # Kodi unloads the window when it is left: its controls are gone with it
-                log_general(f"Playback screen: the controls were gone already ({exc}).", xbmc.LOGWARNING)
-            each.controls = []
+            self.drop(each.leaving + each.content + each.backing)
+            each.leaving, each.content, each.backing, each.roles, each.backing_key = [], [], [], [], ""
 
     def hide(self, why: str) -> None:
         self.remove()
