@@ -601,6 +601,9 @@ Since 2026-12-13 (the listener, F72) a long text scrolls instead: one page whose
 within the page's time (still 3 s, a line every 1 to 2 s, its end stays 2 s: the listener reads about 0.6 s a
 line); only a text too long to scroll by within that time comes in parts of even length, each scrolled by within it
 (Depeche Mode's: 5 pages at 15 s, 2 at 60 s, one from 120 s). Many pages put their dots closer together, more than fit beside the kicker a counter ("3 / 20").
+The same day, "Opacity of the windows" in Settings > Screen (0 to 100 %, 90 by default): the listener found the
+windows solid and wants Kodi's full-screen artwork to come through. (A faint copy of the station's or mix's artwork
+behind the window above was tried and dropped: the artwork heads that window already, which is enough.)
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
