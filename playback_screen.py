@@ -101,6 +101,10 @@ ZOOM_FROM = 97  # per cent: the picture above grows to its size while its page s
 WASH_PEAK, GLOW_PEAK, GLOW_REST = 16, 60, 35  # per cent: the wash at its strongest; the glow at a turn, and at rest
 BREATHE_MS, BREATHE_LOW = 2600, 45  # the breathing edge: ms from bright to dim, and how dim (per cent)
 ART_BRIGHTNESS, ART_SATURATION = 0.22, 0.6  # the artwork's colour on the window: dark, not loud
+# A new page is added hidden and shown SETTLE_MS later; its animations (and the old page's fade-out) wait HOLD_MS. Kodi
+# can draw a control added from Python before it has worked out its animation, at full strength, for one frame (F74);
+# hidden it isn't drawn, and shown while its animation still waits (at its start: nothing to see), Kodi leaves it out.
+SETTLE_MS, HOLD_MS = 100, 250
 
 
 def page(kind: str, kicker: str, title: str, body: str = "", meta: str = "", image: str = "") -> dict:
@@ -851,6 +855,22 @@ def flash(peak: int, ms: int) -> list[tuple[str, str]]:
             played(f"effect=fade start=100 end=0 delay={rise} time={ms - rise}")]
 
 
+def held(animations: list[tuple[str, str]], ms: int) -> list[tuple[str, str]]:
+    """The animations, each starting ms later (added to its delay): the page waits at its start while it is shown."""
+    if not ms:
+        return list(animations)
+    out = []
+    for event, attributes in animations:
+        match = re.search(r"(?:^| )delay=(\d+)", attributes)
+        if match:
+            attributes = attributes.replace(f"delay={match.group(1)}", f"delay={int(match.group(1)) + ms}", 1)
+        else:
+            attributes = attributes.replace(" condition=", f" delay={ms} condition=", 1) if " condition=" in attributes \
+                else f"{attributes} delay={ms}"
+        out.append((event, attributes))
+    return out
+
+
 def page_out(look: Look) -> tuple[str, str] | None:
     """How the old page goes while the new one comes in: fading out (a crossfade), or None: at once."""
     if look.page in ("none", "fade"):
@@ -1129,6 +1149,7 @@ class PlaybackScreen:
     def show(self, window: PageWindow, pages: list[dict], index: int, now: float, why: str = "") -> None:
         """The page on the window: the window itself stays (drawn anew only when what it is made of changed), the
         page before goes as the page turn says (fading out, or at once), the new one comes in."""
+        shown_before = window.shown_ts
         window.pages, window.shown_ts = pages, now
         window.extra = random.uniform(0, LOWER_JITTER) if window.which == "lower" else 0.0
         if not pages:
@@ -1165,11 +1186,19 @@ class PlaybackScreen:
             keep = [control for control, role in zip(window.content, window.roles)
                     if (out and role not in FLASHES) or role == "tint"]
             self.drop([control for control in window.content if control not in keep])
+            roles = dict(zip(window.content, window.roles))
+            # A picture still growing (slow zoom, the page turned early: a new song) keeps its size while it fades:
+            # its animations replaced, it would jump to its full size.
+            grown = (ZOOM_FROM + (100 - ZOOM_FROM) * min(1.0, (now - shown_before) / stay)
+                     if look.page == "zoom" and stay else 100)
+            hold_size = [played(f"effect=zoom start={grown:.1f} end={grown:.1f} center=auto time=1")] \
+                if grown < 99.95 else []
             for control in keep:  # under the new page: it comes in over them; the fade-out plays from its start
-                control.setAnimations([out] if out else [])
+                control.setAnimations((hold_size if roles[control] == "hero" else [])
+                                      + (held([out], HOLD_MS) if out else []))
             window.leaving = keep
             window.leaving_until = now + look.transition + 0.1
-        window.content, texts = self.build(kodi_window, content)
+        window.content, texts = self.build(kodi_window, content, hidden=True)  # shown below (F74)
         window.roles = [spec["role"] for spec in content]
         scrolled = ""
         for control, text, scroll in texts:
@@ -1179,10 +1208,16 @@ class PlaybackScreen:
                 scrolled = (f"; its text scrolls ({lines_needed(text, WRAP_CHARS)} lines, about "
                             f"{len(text)} characters: still {scroll[0] // 1000} s, a line every "
                             f"{scroll[1] / 1000:.1f} s, its end stays {scroll[2] // 1000} s)")
+        animated = False
         for control, spec in zip((window.backing if fresh else []) + window.content,
                                  (backing if fresh else []) + content):
-            if spec["anim"]:  # played from the first frame it is drawn (played())
-                control.setAnimations(spec["anim"])
+            if spec["anim"]:  # played from the first frame Kodi works it out (played()), after HOLD_MS
+                control.setAnimations(held(spec["anim"], HOLD_MS))
+                animated = True
+        if animated:  # a few frames hidden: Kodi starts the animations, so the page is shown at their start (F74)
+            xbmc.sleep(SETTLE_MS)
+        for control in window.content:
+            control.setVisible(True)
         log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
                     f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
                     f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
@@ -1191,12 +1226,15 @@ class PlaybackScreen:
                        f"{window.extra:.1f} s at random)" if window.which == "lower" and self.pace_seconds else "")
                     + f"; comes in with {TURN_NAMES[look.page]}"
                     + (f" and {TURN_NAMES[look.colour]}" if look.colour != "none" else "") + f" ({look.transition:.1f} s"
-                    + (f", the window's colour #{art[2:]}" if art else "") + ")"
+                    + (f", the window's colour #{art[2:]}" if art else "")
+                    + (f"; added hidden, shown {SETTLE_MS / 1000:.1f} s later; the animations start "
+                       f"{HOLD_MS / 1000:.2f} s later" if animated else "") + ")"
                     + (f", over the page before ({len(window.leaving)} controls leaving)" if window.leaving else "")
                     + f"; {len(window.controls)} controls.")
 
-    def build(self, kodi_window, specs: list[dict]) -> tuple[list, list]:
-        """Kodi's controls for the specs, added to the window: (the controls, [(text box, its text, its scroll)])."""
+    def build(self, kodi_window, specs: list[dict], hidden: bool = False) -> tuple[list, list]:
+        """Kodi's controls for the specs, added to the window: (the controls, [(text box, its text, its scroll)]).
+        hidden: hidden from the moment Kodi makes them (setVisible before they are added); shown with setVisible."""
         controls, texts = [], []
         content_opacity = CONTENT_OPACITY if self.content_opacity is None else self.content_opacity
         for spec in specs:
@@ -1219,6 +1257,8 @@ class PlaybackScreen:
                 control = xbmcgui.ControlTextBox(spec["x"], spec["y"], spec["w"], spec["h"], font=spec["font"],
                                                  textColor=color)
                 texts.append((control, spec["text"], spec.get("scroll")))
+            if hidden:
+                control.setVisible(False)
             controls.append(control)
         if controls:
             kodi_window.addControls(controls)
