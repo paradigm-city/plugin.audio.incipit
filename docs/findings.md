@@ -8,7 +8,7 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-12-09
+Last reviewed: 2026-12-13
 
 ## Open
 
@@ -63,6 +63,22 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F72 · The playback screen cut a long description into many pages, and their dots ran out of the window
+
+Found on 2026-12-13 by the listener, with Depeche Mode's "Never Let Me Down Again" playing: the artist's
+description from Kodi's library (3,676 characters) came as 22 pages of 4 lines each below, and a dot per page: 22
+dots at 22 pixels each are wider than the window (`dots` placed them right-aligned with no limit, so they ran over
+the kicker and out of the card on the left). A page a minute, the description took 22 minutes. Since the window
+below showed the library's descriptions (I36, 2026-11-07).
+
+Fixed in da737c3 (2026-12-13), as the listener suggested: a text longer than the window is one page whose text
+Kodi's text box scrolls (`ControlTextBox.autoScroll`: still for 6 s, a line every 2.5 to 4 s, its end stays 6 s), and
+only a text too long to scroll by within a page's time ("Seconds per page below") comes in parts, each filled up to
+what scrolls by in that time (Depeche Mode's: 3 pages at 60 s, 1 at 300 s). Many pages: the dots move closer; more
+than fit beside the kicker, a counter ("3 / 20"). The log tells how a page scrolls.
+
+**Test:** `test_playback_screen.LibraryTextTest`, `test_playback_screen.LayoutTest.test_the_dots_stay_right_of_the_kicker_however_many_pages`
 
 ### F71 · The playback screen's context notes always failed after the merge
 
