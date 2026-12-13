@@ -598,9 +598,9 @@ sentence at a word: nothing is cut off), each part a page ("From Kodi's library 
 window to its description, a few seconds after the window above changed; the same artist's next song goes on where
 it was. Depeche Mode's description in this library (3,676 characters) makes 22 parts, 22 minutes at a page a minute.
 Since 2026-12-13 (the listener, F72) a long text scrolls instead: one page whose text moves up a line at a time
-within the page's time (still 6 s, a line every 2.5 to 4 s, its end stays 6 s); only a text too long to scroll by
-within that time comes in parts, each filled up to what scrolls by in it (Depeche Mode's: 3 pages at 60 s, one at
-300 s). Many pages put their dots closer together, more than fit beside the kicker a counter ("3 / 20").
+within the page's time (still 3 s, a line every 1 to 2 s, its end stays 2 s: the listener reads about 0.6 s a
+line); only a text too long to scroll by within that time comes in parts of even length, each scrolled by within it
+(Depeche Mode's: 5 pages at 15 s, 2 at 60 s, one from 120 s). Many pages put their dots closer together, more than fit beside the kicker a counter ("3 / 20").
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no

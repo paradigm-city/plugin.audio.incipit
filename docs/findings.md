@@ -73,12 +73,17 @@ the kicker and out of the card on the left). A page a minute, the description to
 below showed the library's descriptions (I36, 2026-11-07).
 
 Fixed in da737c3 (2026-12-13), as the listener suggested: a text longer than the window is one page whose text
-Kodi's text box scrolls (`ControlTextBox.autoScroll`: still for 6 s, a line every 2.5 to 4 s, its end stays 6 s), and
-only a text too long to scroll by within a page's time ("Seconds per page below") comes in parts, each filled up to
-what scrolls by in that time (Depeche Mode's: 3 pages at 60 s, 1 at 300 s). Many pages: the dots move closer; more
-than fit beside the kicker, a counter ("3 / 20"). The log tells how a page scrolls.
+Kodi's text box scrolls (`ControlTextBox.autoScroll`), and only a text too long to scroll by within a page's time
+("Seconds per page below") comes in parts, each filled up to what scrolls by in that time. Many pages: the dots move
+closer; more than fit beside the kicker, a counter ("3 / 20"). The log tells how a page scrolls.
 
-**Test:** `test_playback_screen.LibraryTextTest`, `test_playback_screen.LayoutTest.test_the_dots_stay_right_of_the_kicker_however_many_pages`
+The first pace was a guess, too slow (still for 6 s, a line every 2.5 to 4 s, the end 6 s): at 15 s a page the
+listener still got 18 parts of 4 lines, which didn't scroll, and read each one 6 times over in its 15 s (about 0.6 s
+a line). Fixed in 536e32b (2026-12-13): still for 3 s, a line every 1 to 2 s, the end stays 2 s, and the parts are
+evened out (not a full part and a short rest). Depeche Mode's description: 5 parts of 13 lines at 15 s, 2 at 60 s,
+one from 120 s.
+
+**Test:** `test_playback_screen.LibraryTextTest` (`test_at_fifteen_seconds_a_page_the_parts_are_few_even_and_scroll`), `test_playback_screen.LayoutTest.test_the_dots_stay_right_of_the_kicker_however_many_pages`
 
 ### F71 · The playback screen's context notes always failed after the merge
 
