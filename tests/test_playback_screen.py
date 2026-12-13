@@ -344,6 +344,18 @@ class LibraryTextTest(ScreenCase):
         for item in quick:
             self.assertLessEqual(self.scrolled_by(item, 15), (15 - playback_screen.SCROLL_END) * 1000)
 
+    def test_at_fifteen_seconds_a_page_the_parts_are_few_even_and_scroll(self):
+        # the listener, 2026-12-13: at 15 s 18 parts of 4 lines, none scrolling, each read 6 times over in its time
+        parts = [item for item in playback_screen.library_pages(seconds=15) if item["kind"] == "artist"]
+        self.assertLessEqual(len(parts), 5)
+        lengths = [playback_screen.lines_needed(item["body"], playback_screen.WRAP_CHARS) for item in parts]
+        self.assertLessEqual(max(lengths) - min(lengths), 2, lengths)  # not a full part and a short rest
+        visible = playback_screen.lower_visible_lines("Artist 1")
+        for item in parts:
+            delay, line, end = playback_screen.scroll_timing(item["body"], visible, 15)  # each one scrolls
+            self.assertGreaterEqual(line, playback_screen.SCROLL_LINE_FAST * 1000)
+            self.assertLessEqual(self.scrolled_by(item, 15), (15 - playback_screen.SCROLL_END) * 1000)
+
     def test_the_parts_follow_the_pace_set(self):
         kodi.settings["playback_screen_lower_seconds"] = "300"
         self.start_station()
