@@ -615,7 +615,10 @@ slow zoom) and **Colour / fill animation** (highlight wash, the window takes a d
 gradient fill with a glow, sheen, breathing edge), and **Transition time** (0.5 to 2 s in steps of 0.1, 0.9 by
 default). The window's card stays while its page turns. Kodi can't blend one colour into another, so every effect is
 a layer that fades, slides or zooms; Python's controls aren't clipped, so nothing travels across the window (the
-sheen fades in place, the slow zoom grows the picture to its size, not beyond).
+sheen fades in place, the slow zoom grows the picture to its size, not beyond). The listener found the page turns
+"too fast": none of them played, since Kodi plays "visible" and "hidden" animations only on a skin condition, not on
+`setVisible` (F73); every animation is now a conditional one that is always true, which Kodi plays from its start on
+a control's first frame.
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no

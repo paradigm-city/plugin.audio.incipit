@@ -64,6 +64,27 @@ Not fixed. The planned fix is the library sync: remove a song's sound print when
 
 ## Resolved
 
+### F73 · The playback screen's page turns played no animation
+
+Found on 2026-12-13 by the listener: the page turns "appear to be too fast", even with "Crossfade with slow zoom" at
+1.5 s. They didn't play at all: the old page vanished and the new one appeared at once. The screen gave each control
+"visible" animations and started them with `setVisible(False)` then `setVisible(True)`, and faded the old page out
+with a "hidden" animation and `setVisible(False)`. Kodi's source (Omega, `CGUIControl::SetVisible` and
+`UpdateVisibility`) plays "visible" and "hidden" only when a skin's visible condition changes; `Control.setVisible`
+only forces a control hidden or not, at once. Since the page fade-in (I36, 2026-11-07); the animations of 484978d
+made it plain.
+
+Fixed in 2f2a7a3 (2026-12-13): every animation is a "conditional" one with `condition=true`. Kodi checks a
+control's conditional animations each frame; one whose condition was never checked before starts from its beginning
+the first time it is true, which for a control added to an open window is its first frame (Kodi jumps such an
+animation to its end only when a window opens, `SetInitialVisibility`). Set anew on the old page, the fade-out plays
+from its start too, and the old page stays visible while it fades. The colour animation's flashes (wash, glow,
+sheen) of the page before are dropped rather than faded out: with their animations replaced they would have lit up
+once more. Kodi multiplies the fades on one control (`TransformMatrix`: `alpha *= right.alpha`), as the flashes
+need. Not yet seen in Kodi.
+
+**Test:** `test_playback_screen.TurnSpecsTest.test_every_animation_is_one_kodi_plays_for_a_control_added_at_runtime`, `test_playback_screen.TurnTest.test_the_flashes_of_the_page_before_do_not_light_up_again`, `test_playback_screen.TurnTest.test_by_default_a_crossfade_over_the_window_that_stays`
+
 ### F72 · The playback screen cut a long description into many pages, and their dots ran out of the window
 
 Found on 2026-12-13 by the listener, with Depeche Mode's "Never Let Me Down Again" playing: the artist's
