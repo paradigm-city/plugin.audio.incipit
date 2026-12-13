@@ -26,7 +26,8 @@ class LayoutTest(unittest.TestCase):
 
     def test_the_playback_screen_has_its_own_section(self):
         self.assertEqual(categories()["screen"], ["playback_screen", "playback_screen_upper_seconds",
-                                                 "playback_screen_lower_seconds", "playback_screen_album_web"])
+                                                 "playback_screen_lower_seconds", "playback_screen_opacity",
+                                                 "playback_screen_album_web"])
 
     def test_radio_and_mixing_have_their_own_values(self):
         found = categories()

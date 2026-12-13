@@ -514,8 +514,31 @@ class ScreenSettingTest(ScreenCase):
         from xml.etree import ElementTree
         root = ElementTree.parse(os.path.join(fake_kodi.ADDON_DIR, "resources", "settings.xml")).getroot()
         defaults = {node.get("id"): node.findtext("default") for node in root.iter("setting")}
-        self.assertEqual((defaults["playback_screen_upper_seconds"], defaults["playback_screen_lower_seconds"]),
-                         (str(UPPER), str(LOWER)))
+        self.assertEqual((defaults["playback_screen_upper_seconds"], defaults["playback_screen_lower_seconds"],
+                          defaults["playback_screen_opacity"]), (str(UPPER), str(LOWER), str(playback_screen.OPACITY)))
+
+    def cards(self):
+        """The colour of each window's card (its first control)."""
+        return [window.controls[0].kwargs["colorDiffuse"] for window in (self.screen.upper, self.screen.lower)]
+
+    def test_how_opaque_the_windows_are_is_a_setting(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.cards(), ["E6101318", "E6101318"])  # 90 % by default, as before
+        kodi.settings["playback_screen_opacity"] = "40"  # in the settings, away from the screen
+        kodi.window_id = 10140
+        self.tick()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.cards(), ["66101318", "66101318"])  # both windows: Kodi's artwork shows through
+        kodi.settings["playback_screen_opacity"] = "0"
+        self.tick(UPPER)
+        self.assertEqual(self.cards()[0], "00101318")  # the next page drawn has it
+        texts = [control for control in self.screen.upper.controls if not isinstance(control, fake_kodi.ControlImage)]
+        self.assertTrue(texts)  # the text stays
+        self.assertEqual(playback_screen.card_colour(100), "FF101318")
+        self.assertEqual(playback_screen.card_colour(150), "FF101318")
 
 
 class AlbumNoteTest(ScreenCase):
