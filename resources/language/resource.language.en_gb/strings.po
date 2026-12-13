@@ -643,3 +643,11 @@ msgstr ""
 msgctxt "#30961"
 msgid "How opaque the background of both windows is. Lower lets Kodi's full-screen artwork or visualisation show through; at 0 % only the text and pictures are left."
 msgstr ""
+
+msgctxt "#30962"
+msgid "Opacity of the text and artwork"
+msgstr ""
+
+msgctxt "#30963"
+msgid "How opaque the content of both windows is: the headlines, the texts, the small print, the headings above them, the page dots and the artwork above. Lower lets it blend in with what is behind it."
+msgstr ""

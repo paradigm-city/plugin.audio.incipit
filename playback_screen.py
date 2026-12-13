@@ -21,8 +21,9 @@ Nothing about what the listener won't hear: no songs the checks turned down or t
 
 Settings > Screen, everything of the screen: on or off ("playback_screen"), how long a page stays above and below
 ("playback_screen_upper_seconds", "playback_screen_lower_seconds"), how opaque the windows are, so that Kodi's
-full-screen artwork or visualisation shows through ("playback_screen_opacity"), and whether albums are looked up on
-the web ("playback_screen_album_web").
+full-screen artwork or visualisation shows through ("playback_screen_opacity"), how opaque their text and the
+artwork above are ("playback_screen_content_opacity"), and whether albums are looked up on the web
+("playback_screen_album_web").
 """
 
 from __future__ import annotations
@@ -53,6 +54,8 @@ LINE = {"kicker": 34, "title": 58, "body": 36, "meta": 32, "small": 44}  # line 
 TITLE_CHARS, SMALL_CHARS, BODY_CHARS = 32, 44, 60  # about as many characters as fit a line (measured on Arctic Fuse)
 UPPER_BODY_LINES, LOWER_BODY_LINES = 4, 3
 CARD_RGB, OPACITY = "101318", 90  # the windows' colour, and how opaque they are by default (Settings > Screen)
+CONTENT_OPACITY = 100  # how opaque their text and the artwork above are by default (Settings > Screen): of each
+# colour's own alpha
 TEXT, TEXT_BODY, TEXT_META = "FFFFFFFF", "E0FFFFFF", "99FFFFFF"
 XBFONT_RIGHT = 0x00000001  # a label's text right-aligned (Kodi's guilib/GUIFont.h)
 DOT, DOT_STEP = 12, 22  # the page dots: size and distance
@@ -736,6 +739,11 @@ def card_colour(opacity: int) -> str:
     return f"{round(255 * min(100, max(0, opacity)) / 100):02X}{CARD_RGB}"
 
 
+def faded(colour: str, opacity: int) -> str:
+    """An AARRGGBB colour with its alpha at opacity per cent of its own (the body text's E0 at 50 %: 70)."""
+    return f"{round(int(colour[:2], 16) * min(100, max(0, opacity)) / 100):02X}{colour[2:]}"
+
+
 def window_layout(width: int, which: str, item: dict, index: int, count: int, image: str = "",
                   seconds: int = LOWER_SECONDS, opacity: int = OPACITY) -> list[dict]:
     """The controls of one window showing one page: "upper" (a picture on top, a large headline) or "lower" (text
@@ -755,7 +763,7 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     if upper:
         if image:
             specs.append({"type": "image", "x": x + 6, "y": y, "w": w - 6, "h": HERO_HEIGHT, "file": image,
-                          "aspect": 1})
+                          "aspect": 1, "hero": True})
         cy += HERO_HEIGHT
     cy += PAD
     specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
@@ -807,6 +815,7 @@ class PlaybackScreen:
         self.turned_off = False  # the listener turned the screen off ("playback_screen")
         self.pace_seconds: tuple = ()  # how long a page stays above and below, as last logged
         self.opacity: int | None = None  # how opaque the windows are (per cent), as last logged
+        self.content_opacity: int | None = None  # how opaque their text and artwork are (per cent), as last logged
         self.song, self.window, self.accent = "", None, "FF4A90D9"
         self.lower_restart = False
         self.lower_about: tuple = ()  # the artist or album whose description is below
@@ -897,15 +906,23 @@ class PlaybackScreen:
             self.pace_seconds = (upper, lower)
         return upper, lower
 
-    def look(self, plugin) -> int:
-        """How opaque the windows are (Settings > Screen), logged when it changes; the next page drawn has it (the
-        settings are changed away from the full-screen music screen, so on the way back the windows are drawn anew)."""
+    def look(self, plugin) -> tuple[int, int]:
+        """How opaque the windows, and their text and artwork, are (Settings > Screen), logged when it changes; the
+        next page drawn has it (the settings are changed away from the full-screen music screen, so on the way back
+        the windows are drawn anew)."""
         opacity = min(100, max(0, plugin.get_setting_int("playback_screen_opacity", 90)))
         if opacity != self.opacity:
             log_general(f"Playback screen: the windows are {opacity} % opaque (colour {card_colour(opacity)}, "
                         f"Settings > Screen)" + (f"; before {self.opacity} %." if self.opacity is not None else "."))
             self.opacity = opacity
-        return opacity
+        text = min(100, max(20, plugin.get_setting_int("playback_screen_content_opacity", 100)))
+        if text != self.content_opacity:
+            log_general(f"Playback screen: the text and the artwork are {text} % opaque (headline "
+                        f"{faded(TEXT, text)}, body {faded(TEXT_BODY, text)}, small print {faded(TEXT_META, text)}; "
+                        f"the kicker, the dots and the artwork above {faded('FFFFFFFF', text)}; Settings > Screen)"
+                        + (f"; before {self.content_opacity} %." if self.content_opacity is not None else "."))
+            self.content_opacity = text
+        return opacity, text
 
     @staticmethod
     def next_index(window: PageWindow, pages: list[dict]) -> int:
@@ -931,6 +948,9 @@ class PlaybackScreen:
         controls, texts, scrolled = [], [], ""
         for spec in specs:
             color = self.accent if spec.get("color") == "accent" else spec.get("color")
+            if spec["type"] != "image" or spec.get("dot") or spec.get("hero"):  # the text, the dots, the artwork
+                color = faded(color or "FFFFFFFF",
+                              CONTENT_OPACITY if self.content_opacity is None else self.content_opacity)
             if spec["type"] == "image":  # Kodi takes no colorDiffuse=None: a picture is passed without one
                 tint = {"colorDiffuse": color} if color else {}
                 control = xbmcgui.ControlImage(spec["x"], spec["y"], spec["w"], spec["h"], spec["file"],

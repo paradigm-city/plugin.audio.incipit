@@ -293,6 +293,15 @@
                     </dependencies>
                     <control type="slider" format="percentage"><popup>false</popup></control>
                 </setting>
+                <setting id="playback_screen_content_opacity" type="integer" label="30962" help="30963">
+                    <level>0</level>
+                    <default>100</default>
+                    <constraints><minimum>20</minimum><step>5</step><maximum>100</maximum></constraints>
+                    <dependencies>
+                        <dependency type="enable" setting="playback_screen">true</dependency>
+                    </dependencies>
+                    <control type="slider" format="percentage"><popup>false</popup></control>
+                </setting>
                 <setting id="playback_screen_album_web" type="boolean" label="30954" help="30955">
                     <level>0</level>
                     <default>true</default>
