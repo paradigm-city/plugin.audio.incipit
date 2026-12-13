@@ -64,6 +64,26 @@ Not fixed. The planned fix is the library sync: remove a song's sound print when
 
 ## Resolved
 
+### F74 · The playback screen's upper window flashed now and then as a page turned
+
+Found on 2026-12-13 by the listener, once the page turns played (F73): "some irregular flashing" in the window above
+when a transition starts, with "Crossfade with slow zoom" and "Rise with accent sweep", no colour animation. The
+likely cause, from Kodi's source (Omega): a control works out its animation, and the picture of it Kodi draws
+(`m_cachedTransform`), only while Kodi processes a frame (`CGUIControl::DoProcess`); drawing (`DoRender`) only asks
+whether it is visible and not faded out. A control added from Python between a frame's processing and its drawing
+is drawn once as it is, at full strength, before its fade-in begins: irregular, as it depends on when the add lands.
+The window above shows it most (the artwork, the large title). Not confirmed in Kodi; the cause is read from the
+source. A second, smaller jump: with the slow zoom, a page that turned early (a new song) had its picture jump to
+its full size as its animations were replaced by the fade-out.
+
+Fixed in 8a375f4 (2026-12-13): a new page is added hidden (`setVisible(False)` before `addControls`, so Kodi makes it
+hidden), shown 0.1 s later, and its animations, and the old page's fade-out, wait 0.25 s. Hidden, it isn't drawn;
+Kodi still works out its animation, and shown while that waits at its start (nothing to see), Kodi leaves it out
+(`m_isCulled`). A picture still growing keeps the size it had reached while it fades. The log says so for each
+page. Not yet seen in Kodi.
+
+**Test:** `test_playback_screen.TurnTest.test_a_new_page_is_added_hidden_and_shown_after_a_pause`, `test_playback_screen.TurnTest.test_a_picture_still_growing_keeps_its_size_while_it_fades`, `test_playback_screen.TurnSpecsTest.test_held_animations_start_later`
+
 ### F73 · The playback screen's page turns played no animation
 
 Found on 2026-12-13 by the listener: the page turns "appear to be too fast", even with "Crossfade with slow zoom" at

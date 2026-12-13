@@ -618,7 +618,8 @@ a layer that fades, slides or zooms; Python's controls aren't clipped, so nothin
 sheen fades in place, the slow zoom grows the picture to its size, not beyond). The listener found the page turns
 "too fast": none of them played, since Kodi plays "visible" and "hidden" animations only on a skin condition, not on
 `setVisible` (F73); every animation is now a conditional one that is always true, which Kodi plays from its start on
-a control's first frame.
+a control's first frame. Then an irregular flash above as a page turned (F74): a new page is now added hidden and
+shown 0.1 s later, its animations waiting 0.25 s.
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
