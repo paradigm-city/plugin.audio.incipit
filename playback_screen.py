@@ -822,31 +822,40 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     return specs
 
 
+FLASHES = ("wash", "glow", "sheen")  # the colour animation's layers that light up and go with each page
 Look = namedtuple("Look", "page colour transition")  # how a page turns: PAGE_TURNS, COLOUR_TURNS, seconds
 STEPS = {"hero": 0, "kicker": 1, "dots": 1, "title": 2, "body": 3, "meta": 3}  # the staggered reveal's order
 
 
+def played(attributes: str) -> tuple[str, str]:
+    """An animation Kodi plays once, from its start, on the first frame the control is drawn: a "conditional" one whose
+    condition is always true. Kodi plays "visible" and "hidden" only when a skin condition changes, never for
+    Control.setVisible (F73), and jumps a conditional one to its end only when a window opens, not for a control added
+    to an open window. Set anew on a control (setAnimations), it plays again from its start."""
+    return "conditional", f"{attributes} condition=true"
+
+
 def fade_in(ms: int, delay: int = 0) -> tuple[str, str]:
-    return "visible", f"effect=fade start=0 end=100 time={ms}" + (f" delay={delay}" if delay else "")
+    return played(f"effect=fade start=0 end=100 time={ms}" + (f" delay={delay}" if delay else ""))
 
 
 def rise_in(ms: int, delay: int = 0) -> tuple[str, str]:
-    return ("visible", f"effect=slide start=0,{RISE} end=0,0 time={ms} tween=cubic easing=out"
-            + (f" delay={delay}" if delay else ""))
+    return played(f"effect=slide start=0,{RISE} end=0,0 time={ms} tween=cubic easing=out"
+                  + (f" delay={delay}" if delay else ""))
 
 
 def flash(peak: int, ms: int) -> list[tuple[str, str]]:
     """Up to peak per cent in the first third of ms, then gone (Kodi multiplies the two fades)."""
     rise = round(ms * 0.3)
-    return [("visible", f"effect=fade start=0 end={peak} time={rise}"),
-            ("visible", f"effect=fade start=100 end=0 delay={rise} time={ms - rise}")]
+    return [played(f"effect=fade start=0 end={peak} time={rise}"),
+            played(f"effect=fade start=100 end=0 delay={rise} time={ms - rise}")]
 
 
 def page_out(look: Look) -> tuple[str, str] | None:
     """How the old page goes while the new one comes in: fading out (a crossfade), or None: at once."""
     if look.page in ("none", "fade"):
         return None
-    return "hidden", f"effect=fade start=100 end=0 time={round(OUT_SHARE * look.transition * 1000)}"
+    return played(f"effect=fade start=100 end=0 time={round(OUT_SHARE * look.transition * 1000)}")
 
 
 def turn_specs(specs: list[dict], look: Look, art: str = "", stay_ms: int = 0) -> tuple[list[dict], list[dict]]:
@@ -875,8 +884,8 @@ def turn_specs(specs: list[dict], look: Look, art: str = "", stay_ms: int = 0) -
                            anim=flash(GLOW_PEAK, round(1.6 * ms))))
     if look.page == "sweep":  # the edge draws itself anew from the top with each page
         layers.append(dict(bar, anim=breathing + [
-            ("visible", f"effect=zoom start=100,0 end=100,100 center={bar['x']},{bar['y']} time={ms} tween=cubic "
-                        "easing=out")]))
+            played(f"effect=zoom start=100,0 end=100,100 center={bar['x']},{bar['y']} time={ms} tween=cubic "
+                   "easing=out")]))
     else:
         backing.append(dict(bar, anim=breathing))
     content = []
@@ -887,7 +896,7 @@ def turn_specs(specs: list[dict], look: Look, art: str = "", stay_ms: int = 0) -
         anim = {"none": [], "fade": [fade_in(ms)], "crossfade": [fade_in(ms)], "zoom": [fade_in(ms)]}.get(
             look.page, [fade_in(ms, delay), rise_in(ms, delay)])
         if look.page == "zoom" and spec["role"] == "hero" and stay_ms:
-            anim = anim + [("visible", f"effect=zoom start={ZOOM_FROM} end=100 center=auto time={stay_ms}")]
+            anim = anim + [played(f"effect=zoom start={ZOOM_FROM} end=100 center=auto time={stay_ms}")]
         content.append(dict(spec, anim=anim))
     if look.colour == "sheen":
         content.append(dict(whole, type="image", file=SHEEN_IMAGE, color="FFFFFFFF", role="sheen",
@@ -1151,12 +1160,13 @@ class PlaybackScreen:
             window.backing, window.backing_key = self.build(kodi_window, backing)[0], key
         elif window.content:  # the page before goes
             self.drop(window.leaving)
-            keep = [control for control, role in zip(window.content, window.roles) if out or role == "tint"]
+            # The flashes (wash, glow, sheen) are over and gone: with a fade-out in place of their animations they
+            # would light up once more.
+            keep = [control for control, role in zip(window.content, window.roles)
+                    if (out and role not in FLASHES) or role == "tint"]
             self.drop([control for control in window.content if control not in keep])
-            for control in keep:  # under the new page: it comes in over them
+            for control in keep:  # under the new page: it comes in over them; the fade-out plays from its start
                 control.setAnimations([out] if out else [])
-                if out:
-                    control.setVisible(False)
             window.leaving = keep
             window.leaving_until = now + look.transition + 0.1
         window.content, texts = self.build(kodi_window, content)
@@ -1171,10 +1181,8 @@ class PlaybackScreen:
                             f"{scroll[1] / 1000:.1f} s, its end stays {scroll[2] // 1000} s)")
         for control, spec in zip((window.backing if fresh else []) + window.content,
                                  (backing if fresh else []) + content):
-            if spec["anim"]:
+            if spec["anim"]:  # played from the first frame it is drawn (played())
                 control.setAnimations(spec["anim"])
-                control.setVisible(False)  # the animations start as it shows
-                control.setVisible(True)
         log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
                     f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
                     f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
