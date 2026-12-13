@@ -3,6 +3,8 @@ mix plays, "On air" above (what is played) and "Context" below (beyond it), each
 
 import json
 import os
+import shutil
+import tempfile
 from unittest import mock
 
 import fake_kodi
@@ -466,6 +468,199 @@ class LayoutTest(SourceTestCase):
         self.assertEqual(playback_screen.fit_lines("a\nb\nc\nd", 2), "a\nb")
         fitted = playback_screen.fit_lines("word " * 100, 2)
         self.assertLessEqual(len(fitted), 2 * playback_screen.BODY_CHARS + 2)  # with " …"
+
+
+class TurnSpecsTest(SourceTestCase):
+    """How a page turns, as specs (turn_specs): each Settings > Screen choice (the listener, 2026-12-13)."""
+    ITEM = playback_screen.page("song", "Now playing", "Never Let Me Down Again", "Depeche Mode", "1987")
+
+    def turn(self, page="crossfade", colour="none", transition=0.9, art="", stay_ms=15000, which="upper"):
+        specs = playback_screen.window_layout(1920, which, self.ITEM, 0, 4, "cover.jpg" if which == "upper" else "")
+        look = playback_screen.Look(page, colour, transition)
+        backing, content = playback_screen.turn_specs(specs, look, art, stay_ms)
+        return backing, content, {spec["role"]: spec for spec in content}
+
+    def test_the_window_itself_stays_and_only_the_page_turns(self):
+        backing, content, _parts = self.turn()
+        self.assertEqual([spec["role"] for spec in backing], ["card", "bar"])
+        self.assertEqual([spec["role"] for spec in content], ["hero", "kicker", "dots", "dots", "dots", "dots",
+                                                            "title", "body", "meta"])
+
+    def test_each_page_turn(self):
+        _b, content, _p = self.turn("none")
+        self.assertTrue(all(spec["anim"] == [] for spec in content))
+        self.assertIsNone(playback_screen.page_out(playback_screen.Look("none", "none", 0.9)))
+        _b, content, _p = self.turn("fade")
+        self.assertTrue(all(spec["anim"] == [("visible", "effect=fade start=0 end=100 time=900")] for spec in content))
+        self.assertIsNone(playback_screen.page_out(playback_screen.Look("fade", "none", 0.9)))  # the old one: at once
+        _b, content, _p = self.turn("crossfade", transition=1.5)
+        self.assertTrue(all(spec["anim"] == [("visible", "effect=fade start=0 end=100 time=1500")] for spec in content))
+        self.assertEqual(playback_screen.page_out(playback_screen.Look("crossfade", "none", 1.5)),
+                         ("hidden", "effect=fade start=100 end=0 time=1200"))  # a little quicker than the new one
+        _b, _c, parts = self.turn("rise")
+        self.assertEqual(parts["title"]["anim"], [
+            ("visible", "effect=fade start=0 end=100 time=900"),
+            ("visible", "effect=slide start=0,14 end=0,0 time=900 tween=cubic easing=out")])
+        _b, _c, parts = self.turn("stagger")
+        delays = [parts[role]["anim"][0][1].partition("delay=")[2] for role in ("hero", "kicker", "title", "body")]
+        self.assertEqual(delays, ["", "72", "144", "216"])  # one after another
+        backing, content, _p = self.turn("sweep")
+        self.assertNotIn("bar", [spec["role"] for spec in backing])  # the edge comes in with each page
+        bar = next(spec for spec in content if spec["role"] == "bar")
+        self.assertIn("effect=zoom start=100,0 end=100,100", bar["anim"][-1][1])
+        _b, _c, parts = self.turn("zoom", stay_ms=15000)
+        self.assertEqual(parts["hero"]["anim"][-1],
+                         ("visible", "effect=zoom start=97 end=100 center=auto time=15000"))  # while the page stays
+        _b, _c, parts = self.turn("zoom", which="lower")
+        self.assertNotIn("hero", parts)  # below: no picture, a crossfade
+
+    def test_each_colour_turn(self):
+        _b, content, _p = self.turn(colour="wash")
+        self.assertEqual((content[0]["role"], content[0]["color"]), ("wash", "accent"))  # under the page
+        self.assertEqual(content[0]["anim"], [("visible", "effect=fade start=0 end=16 time=378"),
+                                              ("visible", "effect=fade start=100 end=0 delay=378 time=882")])
+        backing, content, _p = self.turn(colour="glow")
+        glow = [spec for spec in backing if spec["role"] == "glow"]
+        self.assertEqual([(spec["file"], spec["color"]) for spec in glow],
+                         [(playback_screen.GLOW_IMAGE, "accent@35")])  # at rest, in the window
+        self.assertEqual((content[0]["role"], content[0]["anim"][0][1]),
+                         ("glow", "effect=fade start=0 end=60 time=432"))  # brighter as a page turns
+        _b, content, _p = self.turn(colour="sheen")
+        self.assertEqual((content[-1]["role"], content[-1]["file"]), ("sheen", playback_screen.SHEEN_IMAGE))  # over it
+        backing, _c, _p = self.turn(colour="breathe")
+        bar = next(spec for spec in backing if spec["role"] == "bar")
+        self.assertEqual(bar["anim"], [("conditional", "effect=fade start=100 end=45 time=2600 condition=true "
+                                                       "pulse=true")])
+        _b, content, _p = self.turn(colour="artwork", art="E6381616")
+        self.assertEqual((content[0]["role"], content[0]["color"], content[0]["anim"]),
+                         ("tint", "E6381616", [("visible", "effect=fade start=0 end=100 time=900")]))
+        _b, content, _p = self.turn(colour="artwork", art="")
+        self.assertNotIn("tint", [spec["role"] for spec in content])  # no colour found: the plain window
+        card = self.turn(colour="artwork", art="E6381616")[0][0]
+        tint = self.turn(colour="artwork", art="E6381616")[1][0]
+        self.assertEqual([tint[key] for key in "xywh"], [card[key] for key in "xywh"])
+
+    def test_the_glow_and_the_sheen_pictures_are_there(self):
+        for path in (playback_screen.GLOW_IMAGE, playback_screen.SHEEN_IMAGE):
+            self.assertTrue(os.path.isfile(path), path)
+
+
+class ArtworkColourTest(SourceTestCase):
+    def setUp(self):
+        super().setUp()
+        playback_screen.ARTWORK_COLOURS.clear()
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def picture(self, name, colour):
+        from PIL import Image
+        path = os.path.join(self.folder, name)
+        Image.new("RGB", (40, 40), colour).save(path)
+        return path
+
+    def test_a_dark_quiet_shade_of_the_pictures_colour(self):
+        self.assertEqual(playback_screen.artwork_colour(self.picture("red.png", (220, 30, 30))), "381616")
+
+    def test_none_for_a_picture_without_colour_or_one_that_isnt_there(self):
+        self.assertEqual(playback_screen.artwork_colour(self.picture("grey.png", (120, 120, 120))), "")
+        self.assertEqual(playback_screen.artwork_colour(os.path.join(self.folder, "missing.jpg")), "")
+
+    def test_kodis_image_address_is_read_as_the_file_in_it(self):
+        path = self.picture("blue.png", (30, 60, 200))
+        address = "image://" + path.replace(":", "%3a").replace("\\", "%5c") + "/"
+        self.assertEqual(playback_screen.readable_picture(address), path)
+        self.assertTrue(playback_screen.artwork_colour(address))
+
+
+class TurnTest(ScreenCase):
+    """Pages turning on the screen, as Settings > Screen says."""
+
+    def leaving(self, which="upper"):
+        return getattr(self.screen, which).leaving
+
+    def test_by_default_a_crossfade_over_the_window_that_stays(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.screen.turn, playback_screen.Look("crossfade", "none", 0.9))
+        card = self.screen.upper.controls[0]
+        old = list(self.screen.upper.content)
+        self.tick(UPPER)
+        self.assertIs(self.screen.upper.controls[0], card)  # the window stays
+        self.assertEqual(self.leaving(), old)  # the page before fades out under the new one
+        self.assertTrue(all(control.animations == [("hidden", "effect=fade start=100 end=0 time=720")]
+                            and not control.visible for control in old))
+        self.assertTrue(set(old) <= set(kodi.window_controls[VIS]))
+        new = self.screen.upper.content
+        self.assertTrue(all(control.animations == [("visible", "effect=fade start=0 end=100 time=900")]
+                            for control in new))
+        self.assertGreater(kodi.window_controls[VIS].index(new[0]), kodi.window_controls[VIS].index(old[-1]))
+        self.tick()  # a second later it is gone
+        self.assertEqual(self.leaving(), [])
+        self.assertFalse(set(old) & set(kodi.window_controls[VIS]))
+        self.assertEqual(len(kodi.window_controls[VIS]), len(self.screen.controls))
+
+    def test_without_animation_the_page_before_goes_at_once(self):
+        kodi.settings["playback_screen_page_turn"] = "0"
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        old = list(self.screen.upper.content)
+        self.tick(UPPER)
+        self.assertEqual(self.leaving(), [])
+        self.assertFalse(set(old) & set(kodi.window_controls[VIS]))
+        self.assertTrue(all(control.animations == [] for control in self.screen.upper.content))
+
+    def test_the_settings_are_read_and_kept_in_their_range(self):
+        kodi.settings.update({"playback_screen_page_turn": "3", "playback_screen_colour_turn": "1",
+                              "playback_screen_transition": "1.5"})
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.screen.turn, playback_screen.Look("rise", "wash", 1.5))
+        kodi.settings.update({"playback_screen_page_turn": "9", "playback_screen_colour_turn": "-1",
+                              "playback_screen_transition": "5"})
+        self.tick()
+        self.assertEqual(self.screen.turn, playback_screen.Look("crossfade", "none", 2.0))
+        kodi.settings["playback_screen_transition"] = "nonsense"
+        self.tick()
+        self.assertEqual(self.screen.turn.transition, 0.9)
+
+    def test_a_changed_window_is_drawn_anew(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        card = self.screen.upper.controls[0]
+        kodi.settings["playback_screen_colour_turn"] = "3"  # the glow: part of the window
+        kodi.window_id = 10140
+        self.tick()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertIsNot(self.screen.upper.controls[0], card)
+        glow = [control for control in self.screen.upper.backing if control.args[0] == playback_screen.GLOW_IMAGE]
+        self.assertEqual([control.kwargs["colorDiffuse"] for control in glow],
+                         [playback_screen.faded(self.screen.accent, 35)])
+
+    def test_the_window_takes_the_artworks_colour(self):
+        from PIL import Image
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        cover = os.path.join(folder, "folder.png")
+        Image.new("RGB", (40, 40), (220, 30, 30)).save(cover)
+        kodi.info_labels["MusicPlayer.Cover"] = cover
+        kodi.settings["playback_screen_colour_turn"] = "2"
+        playback_screen.ARTWORK_COLOURS.clear()
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        for which in ("upper", "lower"):
+            tint = getattr(self.screen, which).content[0]
+            self.assertEqual((tint.args[0], tint.kwargs["colorDiffuse"]), (playback_screen.WHITE, "E6381616"))
+        kodi.settings["playback_screen_page_turn"] = "0"  # at once: the colour still crosses over
+        self.tick()
+        old_tint = self.screen.upper.content[0]
+        self.tick(UPPER)
+        self.assertEqual(self.leaving(), [old_tint])
 
 
 class ScreenSettingTest(ScreenCase):

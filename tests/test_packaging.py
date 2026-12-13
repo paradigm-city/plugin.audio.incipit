@@ -108,9 +108,10 @@ class SettingsXmlTest(unittest.TestCase):
             if node.find("control").get("type") != "slider":
                 continue
             with self.subTest(setting=setting_id):
-                low, high = int(node.findtext("constraints/minimum")), int(node.findtext("constraints/maximum"))
-                self.assertLessEqual(low, int(node.findtext("default")))
-                self.assertLessEqual(int(node.findtext("default")), high)
+                number = float if node.get("type") == "number" else int  # a number setting has decimals
+                low, high = number(node.findtext("constraints/minimum")), number(node.findtext("constraints/maximum"))
+                self.assertLessEqual(low, number(node.findtext("default")))
+                self.assertLessEqual(number(node.findtext("default")), high)
 
     def test_code_fallbacks_match_declared_defaults(self):
         pattern = re.compile(r"""get_setting(?:_bool|_int)?\(\s*["']([a-z_]+)["']\s*,\s*([^)]+)\)""")
