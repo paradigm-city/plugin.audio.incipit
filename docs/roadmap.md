@@ -608,6 +608,14 @@ Next to it "Opacity of the text and artwork" (20 to 100 %, 100 by default): the 
 kickers, page dots and the artwork heading the window above, each at that share of its own alpha.
 Both paces go in steps of 5 s, and each page below stays up to 2 s longer at random (`LOWER_JITTER`), so the two
 windows never fall into step.
+Page turns (the listener, 2026-12-13, after samples of each on a web page): a page came in with a 0.5 s fade after
+the old one vanished, which read as a blink. Now two choices, each with "No animation": **Page turn animation**
+(fade in, crossfade (by default), fade with a short rise, staggered reveal, rise with accent sweep, crossfade with
+slow zoom) and **Colour / fill animation** (highlight wash, the window takes a dark shade of the artwork's colour,
+gradient fill with a glow, sheen, breathing edge), and **Transition time** (0.5 to 2 s in steps of 0.1, 0.9 by
+default). The window's card stays while its page turns. Kodi can't blend one colour into another, so every effect is
+a layer that fades, slides or zooms; Python's controls aren't clipped, so nothing travels across the window (the
+sheen fades in place, the slow zoom grows the picture to its size, not beyond).
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
