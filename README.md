@@ -8,6 +8,7 @@ Kodi music add-on that can create a mix from the currently playing audio track o
 - Can use the **currently playing audio** as the seed song
 - **Create Incipit mix** and **Start Incipit radio** in Kodi's **context menu of any song**, and of an **album, artist or genre** (from its song most typical by sound)
 - Keys for quick mix editing: **Del** (remove from mix, also in Now playing for a song of the playing mix), **m** (more like this), **l** (less like this); elsewhere they stay Kodi's
+- A **playback screen** (prototype) over Kodi's full-screen music screen while a station or a mix plays: above, what plays and why it is there; below, its context (the artist and the album, the music's background, the station's journey or the mix's story). An album Kodi's library has no description of is looked up on the web by Claude, once per album
 - Playlist size is configurable in add-on settings
 - Shows a folder view with one entry per returned track so the user can play a single song
 - Includes **Refresh mix** in the context menu to request a new mix for the same seed
@@ -22,6 +23,7 @@ Kodi music add-on that can create a mix from the currently playing audio track o
 
 A mix is made in three steps: **Source** (the sound engine's songs that sound alike, as far out as the variety lets it reach), **Character** (each song's 8-value profile against the seed's, on a fixed scale for that seed) and **Intent** (the AI's judgement of what the seed is about, from a listening perspective). Character and Intent can each be switched off.
 
+- **Screen**: everything of the playback screen: on or off, how many seconds a page stays above and below, how opaque the windows are (so Kodi's full-screen artwork shows through) and their text and artwork, how a page turns (page turn and colour / fill animations, and the transition time), and whether albums without a description in Kodi's library are looked up on the web
 - **Advanced**: the sound engine (automatic analysis, status, analyse now, stop, set-up) and Claude Code (CLI path, statistics)
 - **Logging**: one switch per area (General, Mixing, AI and checks, Radio, Discovery mode, Saved-mix checks). With a switch on, that area writes detailed messages to `kodi.log`, each line tagged with its area, e.g. `[plugin.audio.incipit] [radio] ...`. Errors and warnings are always logged. The AI area logs every request to the AI in full, with its answer.
 
@@ -42,6 +44,8 @@ Character and Intent are on by default and ask Claude through the Claude Code CL
 
 - **Mixing** -> **Tolerance**: Off, and **Mixing** -> **Perspective**: Off
 - **Radio** -> **Tolerance**: Off, and **Radio** -> **Perspective**: Off
+
+The playback screen's notes (the music's background, and albums looked up on the web) come from Claude as well; without it the screen shows what Kodi's library and the station or mix know (or switch **Screen** -> **Look up albums on the web** off).
 
 With both off, nothing is asked of an AI: a mix is the sound engine's songs as they are, a station plays its refills unchecked, and mixes and stations are named after their seed song (you can still name them yourself). Variety and "No artist repeat" still shape every mix.
 

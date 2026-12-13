@@ -595,3 +595,131 @@ msgstr ""
 msgctxt "#30900"
 msgid "Advanced"
 msgstr ""
+
+msgctxt "#30950"
+msgid "Screen"
+msgstr ""
+
+msgctxt "#30951"
+msgid "Playback screen"
+msgstr ""
+
+msgctxt "#30952"
+msgid "Show the playback screen"
+msgstr ""
+
+msgctxt "#30953"
+msgid "While a station or a mix plays: two windows over Kodi's full-screen music screen, where the visualisation runs. Above, what plays and why it is there; below, its context: the artist and the album, the music's background, the station's journey or the mix's story. Off: Kodi's screen as it is."
+msgstr ""
+
+msgctxt "#30954"
+msgid "Look up albums on the web"
+msgstr ""
+
+msgctxt "#30955"
+msgid "For an album Kodi's library has no description of, Claude looks it up on the web once and writes a short note about it for the window below (about 20 seconds, with Claude Code: Settings > Advanced). An album it finds nothing about is not looked up again. Off: only what Kodi's library knows."
+msgstr ""
+
+msgctxt "#30956"
+msgid "Seconds per page above"
+msgstr ""
+
+msgctxt "#30957"
+msgid "How long the window above (On air: the song, why it is there, the station or mix, its sound, up next) shows a page before it turns to the next. A new song always starts it again with the song."
+msgstr ""
+
+msgctxt "#30958"
+msgid "Seconds per page below"
+msgstr ""
+
+msgctxt "#30959"
+msgid "How long the window below (Context: the artist and the album, the music's background, the station's journey or the mix's story) shows a page before it turns to the next, and up to 2 seconds more at random, so that the two windows don't fall into step. A long description scrolls within that time; only one too long for it comes in parts, a page each. The two windows never turn at the same moment."
+msgstr ""
+
+msgctxt "#30960"
+msgid "Opacity of the windows"
+msgstr ""
+
+msgctxt "#30961"
+msgid "How opaque the background of both windows is. Lower lets Kodi's full-screen artwork or visualisation show through; at 0 % only the text and pictures are left."
+msgstr ""
+
+msgctxt "#30962"
+msgid "Opacity of the text and artwork"
+msgstr ""
+
+msgctxt "#30963"
+msgid "How opaque the content of both windows is: the headlines, the texts, the small print, the headings above them, the page dots and the artwork above. Lower lets it blend in with what is behind it."
+msgstr ""
+
+msgctxt "#30964"
+msgid "Page turn animation"
+msgstr ""
+
+msgctxt "#30965"
+msgid "How a window turns to its next page: at once, the new page fading in, a crossfade (the old page fades out while the new one fades in), the new page rising gently into place, its parts rising one after another, the coloured edge sweeping in with it, or a crossfade with the picture above slowly growing while its page stays."
+msgstr ""
+
+msgctxt "#30966"
+msgid "Colour / fill animation"
+msgstr ""
+
+msgctxt "#30967"
+msgid "What the window's colour does as a page turns: nothing, a faint wash of the skin's highlight colour, the window taking a dark shade of the picture's colour, a soft glow of the highlight colour from the corner that brightens at each turn, a faint diagonal sheen, or a coloured edge that slowly brightens and dims all the time."
+msgstr ""
+
+msgctxt "#30968"
+msgid "Transition time (seconds)"
+msgstr ""
+
+msgctxt "#30969"
+msgid "How long a page turn takes. The page before fades out a little quicker than the new one comes in."
+msgstr ""
+
+msgctxt "#30970"
+msgid "No animation"
+msgstr ""
+
+msgctxt "#30971"
+msgid "Fade in"
+msgstr ""
+
+msgctxt "#30972"
+msgid "Crossfade"
+msgstr ""
+
+msgctxt "#30973"
+msgid "Fade with a short rise"
+msgstr ""
+
+msgctxt "#30974"
+msgid "Staggered reveal"
+msgstr ""
+
+msgctxt "#30975"
+msgid "Rise with accent sweep"
+msgstr ""
+
+msgctxt "#30976"
+msgid "Crossfade with slow zoom"
+msgstr ""
+
+msgctxt "#30977"
+msgid "Highlight wash"
+msgstr ""
+
+msgctxt "#30978"
+msgid "Window takes the artwork's colour"
+msgstr ""
+
+msgctxt "#30979"
+msgid "Gradient fill with a glow"
+msgstr ""
+
+msgctxt "#30980"
+msgid "Sheen"
+msgstr ""
+
+msgctxt "#30981"
+msgid "Breathing edge"
+msgstr ""

@@ -8,7 +8,7 @@ How this file is kept up to date:
 - A fixed finding moves to **Resolved**, keeping its number, with the commit that fixed it.
 - A finding reproduced by a test lists that test under **Test**. Such tests are marked `@unittest.expectedFailure`. `tests/test_findings.py` checks that every one of these tests is listed under **Open**, and that every test listed under **Open** still fails. When a fix makes such a test pass, CI fails until the decorator is removed and the finding is moved to **Resolved**.
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-13
 
 ## Open
 
@@ -63,6 +63,83 @@ Found on 2026-10-28 while planning how to keep the sound prints in step with Kod
 Not fixed. The planned fix is the library sync: remove a song's sound print when Kodi removes the song, prune at startup, and leave out stored songs that Kodi doesn't list when searching.
 
 ## Resolved
+
+### F74 · The playback screen's upper window flashed now and then as a page turned
+
+Found on 2026-12-13 by the listener, once the page turns played (F73): "some irregular flashing" in the window above
+when a transition starts, with "Crossfade with slow zoom" and "Rise with accent sweep", no colour animation. The
+likely cause, from Kodi's source (Omega): a control works out its animation, and the picture of it Kodi draws
+(`m_cachedTransform`), only while Kodi processes a frame (`CGUIControl::DoProcess`); drawing (`DoRender`) only asks
+whether it is visible and not faded out. A control added from Python between a frame's processing and its drawing
+is drawn once as it is, at full strength, before its fade-in begins: irregular, as it depends on when the add lands.
+The window above shows it most (the artwork, the large title). Not confirmed in Kodi; the cause is read from the
+source. A second, smaller jump: with the slow zoom, a page that turned early (a new song) had its picture jump to
+its full size as its animations were replaced by the fade-out.
+
+Fixed in 8a375f4 (2026-12-13): a new page is added hidden (`setVisible(False)` before `addControls`, so Kodi makes it
+hidden), shown 0.1 s later, and its animations, and the old page's fade-out, wait 0.25 s. Hidden, it isn't drawn;
+Kodi still works out its animation, and shown while that waits at its start (nothing to see), Kodi leaves it out
+(`m_isCulled`). A picture still growing keeps the size it had reached while it fades. The log says so for each
+page. Not yet seen in Kodi.
+
+**Test:** `test_playback_screen.TurnTest.test_a_new_page_is_added_hidden_and_shown_after_a_pause`, `test_playback_screen.TurnTest.test_a_picture_still_growing_keeps_its_size_while_it_fades`, `test_playback_screen.TurnSpecsTest.test_held_animations_start_later`
+
+### F73 · The playback screen's page turns played no animation
+
+Found on 2026-12-13 by the listener: the page turns "appear to be too fast", even with "Crossfade with slow zoom" at
+1.5 s. They didn't play at all: the old page vanished and the new one appeared at once. The screen gave each control
+"visible" animations and started them with `setVisible(False)` then `setVisible(True)`, and faded the old page out
+with a "hidden" animation and `setVisible(False)`. Kodi's source (Omega, `CGUIControl::SetVisible` and
+`UpdateVisibility`) plays "visible" and "hidden" only when a skin's visible condition changes; `Control.setVisible`
+only forces a control hidden or not, at once. Since the page fade-in (I36, 2026-11-07); the animations of 484978d
+made it plain.
+
+Fixed in 2f2a7a3 (2026-12-13): every animation is a "conditional" one with `condition=true`. Kodi checks a
+control's conditional animations each frame; one whose condition was never checked before starts from its beginning
+the first time it is true, which for a control added to an open window is its first frame (Kodi jumps such an
+animation to its end only when a window opens, `SetInitialVisibility`). Set anew on the old page, the fade-out plays
+from its start too, and the old page stays visible while it fades. The colour animation's flashes (wash, glow,
+sheen) of the page before are dropped rather than faded out: with their animations replaced they would have lit up
+once more. Kodi multiplies the fades on one control (`TransformMatrix`: `alpha *= right.alpha`), as the flashes
+need. Not yet seen in Kodi.
+
+**Test:** `test_playback_screen.TurnSpecsTest.test_every_animation_is_one_kodi_plays_for_a_control_added_at_runtime`, `test_playback_screen.TurnTest.test_the_flashes_of_the_page_before_do_not_light_up_again`, `test_playback_screen.TurnTest.test_by_default_a_crossfade_over_the_window_that_stays`
+
+### F72 · The playback screen cut a long description into many pages, and their dots ran out of the window
+
+Found on 2026-12-13 by the listener, with Depeche Mode's "Never Let Me Down Again" playing: the artist's
+description from Kodi's library (3,676 characters) came as 22 pages of 4 lines each below, and a dot per page: 22
+dots at 22 pixels each are wider than the window (`dots` placed them right-aligned with no limit, so they ran over
+the kicker and out of the card on the left). A page a minute, the description took 22 minutes. Since the window
+below showed the library's descriptions (I36, 2026-11-07).
+
+Fixed in da737c3 (2026-12-13), as the listener suggested: a text longer than the window is one page whose text
+Kodi's text box scrolls (`ControlTextBox.autoScroll`), and only a text too long to scroll by within a page's time
+("Seconds per page below") comes in parts, each filled up to what scrolls by in that time. Many pages: the dots move
+closer; more than fit beside the kicker, a counter ("3 / 20"). The log tells how a page scrolls.
+
+The first pace was a guess, too slow (still for 6 s, a line every 2.5 to 4 s, the end 6 s): at 15 s a page the
+listener still got 18 parts of 4 lines, which didn't scroll, and read each one 6 times over in its 15 s (about 0.6 s
+a line). Fixed in 536e32b (2026-12-13): still for 3 s, a line every 1 to 2 s, the end stays 2 s, and the parts are
+evened out (not a full part and a short rest). Depeche Mode's description: 5 parts of 13 lines at 15 s, 2 at 60 s,
+one from 120 s.
+
+**Test:** `test_playback_screen.LibraryTextTest` (`test_at_fifteen_seconds_a_page_the_parts_are_few_even_and_scroll`), `test_playback_screen.LayoutTest.test_the_dots_stay_right_of_the_kicker_however_many_pages`
+
+### F71 · The playback screen's context notes always failed after the merge
+
+Found on 2026-12-09 while adding the album notes to the playback screen. The screen asks Claude for its context notes
+with `ask(CONTEXT_PROMPT, CONTEXT_SCHEMA, message, effort="low")`. On `feature/playback-screen` (from 2026-11-05),
+`main.mix_assist_ask` returned the CLI's `ask` itself, which takes an effort. Since then, `main` changed
+`mix_assist_ask` to choose the model and effort per purpose, and its `ask` took only the prompt, the schema and the
+message. The merge of 2026-12-09 (4d0993a) went through without a conflict, and the tests passed because their fake
+`ask` takes any arguments. In Kodi every request would have failed with a TypeError ("the context notes ... failed"
+in the AI log), so the window below would never have shown the background, era and scene notes.
+
+Fixed in acb0ed2 (2026-12-09): `mix_assist_ask`'s `ask` takes an effort, tools and a timeout of the caller's (the
+model stays the checks' choice).
+
+**Test:** `test_playback_screen.ClaudeRequestTest.test_the_screens_requests_reach_claude_with_their_effort_and_tools`
 
 ### F68 · The keymap names two windows Kodi doesn't know
 

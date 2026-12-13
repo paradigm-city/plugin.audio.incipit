@@ -126,6 +126,14 @@ class CliCallTest(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_API_KEY", kwargs["env"])
         if os.name == "nt":
             self.assertEqual(kwargs["creationflags"], claude.CREATE_NO_WINDOW)
+        self.assertNotIn("--allowedTools", command)
+
+    def test_a_search_on_the_web_gets_only_the_web_tools_allowed(self):
+        runner = FakeRunner(self.success({"found": True}))
+        claude.ask("claude.exe", "system", {"type": "object"}, "message", runner=runner, tools=claude.WEB_TOOLS)
+        command, _kwargs = runner.calls[0]
+        self.assertEqual(command[command.index("--tools") + 1], "WebSearch,WebFetch")
+        self.assertEqual(command[command.index("--allowedTools") + 1], "WebSearch,WebFetch")
 
     def test_failures_are_classified(self):
         cases = [

@@ -462,6 +462,35 @@ songs and pass on to Kodi elsewhere. Ideas to make editing a mix quick and safe 
 - **Edits teach the checks**: songs the listener removes count against what the mix is about (as a station's
   turned-down songs, I60), so a tidy-up or "More like this" doesn't bring them, or their like, back.
 
+#### I63 · A station picks up again when its songs play on; Kodi's playlist knows where a song comes from
+
+From the listener, 2026-12-12: they stopped a station, then, with Kodi's playlist still open, simply played its next
+song. The station stayed off: no refills, the first screen showed no station, the song was a plain library song.
+Two parts:
+
+- **A mark on every queued song.** The add-on queues its songs with a `ListItem` of its own (`xbmc.PlayList.add`,
+  `build_mix_playlist_item`), and Kodi keeps a `ListItem`'s properties with the playlist entry. Hidden properties
+  would say where a song comes from: `Incipit.Station` (the station's `recent_id`, which every station has from its
+  start), `Incipit.Mix` (the mix's cache file), `Incipit.Origin` ("station", "mix", "discovery"). Kodi shows none of
+  them; the add-on reads the playing song's with `MusicPlayer.Property(Incipit.Station)`, a skin or the keymap a
+  playlist entry's with `ListItem.Property(...)`. To check in Kodi first: that `MusicPlayer.Property` gives back
+  properties the add-on set (Kodi documents it for any property of the playing item).
+- **Picking up.** While no station plays, the service looks at the playing song once per song: a song marked with a
+  recent station's id (or, without a mark, a song of the last station's queue in a playlist that is mostly that
+  queue, as `match_playing_mix` tells a playing mix) takes that station up again from its snapshot (recent stations,
+  I53). Unlike "Resume" it keeps Kodi's playlist as it is: the station's queue becomes the playlist's entries of that
+  station, its position the playing one, and the refills go on from there. A notification says so ("Station ...
+  picks up again"); a setting under Radio could turn it off.
+
+Also for mixes: the mark makes "Playing mix" exact (today a share of the playlist's files, `match_playing_mix`), and
+Del in Now playing (F67) knows the mix of the very entry. Limits: the marks live in Kodi's playlist in memory only;
+a Kodi restart, a playlist saved and loaded again (M3U has no properties) or the same songs queued from the library
+come without them, so the match by files stays as the fallback.
+
+Decided by the listener (2026-12-12): a station stopped with "Stop radio" stays stopped ("Stop radio means stop";
+it can be resumed from the recent stations); only a station that ended otherwise (the player stopped, other
+playback) picks up again, with no time limit after its end. Kept on the roadmap for now.
+
 ### Screen
 
 #### I36 · A screen during playback: what plays, and music to discover
@@ -568,6 +597,41 @@ that fit the window, split at its paragraphs (short ones share a part; a long pa
 sentence at a word: nothing is cut off), each part a page ("From Kodi's library · 2 of 5"). A new artist turns the
 window to its description, a few seconds after the window above changed; the same artist's next song goes on where
 it was. Depeche Mode's description in this library (3,676 characters) makes 22 parts, 22 minutes at a page a minute.
+Since 2026-12-13 (the listener, F72) a long text scrolls instead: one page whose text moves up a line at a time
+within the page's time (still 3 s, a line every 1 to 2 s, its end stays 2 s: the listener reads about 0.6 s a
+line); only a text too long to scroll by within that time comes in parts of even length, each scrolled by within it
+(Depeche Mode's: 5 pages at 15 s, 2 at 60 s, one from 120 s). Many pages put their dots closer together, more than fit beside the kicker a counter ("3 / 20").
+The same day, "Opacity of the windows" in Settings > Screen (0 to 100 %, 90 by default): the listener found the
+windows solid and wants Kodi's full-screen artwork to come through. (A faint copy of the station's or mix's artwork
+behind the window above was tried and dropped: the artwork heads that window already, which is enough.)
+Next to it "Opacity of the text and artwork" (20 to 100 %, 100 by default): the headlines, texts, small print,
+kickers, page dots and the artwork heading the window above, each at that share of its own alpha.
+Both paces go in steps of 5 s, and each page below stays up to 2 s longer at random (`LOWER_JITTER`), so the two
+windows never fall into step.
+Page turns (the listener, 2026-12-13, after samples of each on a web page): a page came in with a 0.5 s fade after
+the old one vanished, which read as a blink. Now two choices, each with "No animation": **Page turn animation**
+(fade in, crossfade (by default), fade with a short rise, staggered reveal, rise with accent sweep, crossfade with
+slow zoom) and **Colour / fill animation** (highlight wash, the window takes a dark shade of the artwork's colour,
+gradient fill with a glow, sheen, breathing edge), and **Transition time** (0.5 to 2 s in steps of 0.1, 0.9 by
+default). The window's card stays while its page turns. Kodi can't blend one colour into another, so every effect is
+a layer that fades, slides or zooms; Python's controls aren't clipped, so nothing travels across the window (the
+sheen fades in place, the slow zoom grows the picture to its size, not beyond). The listener found the page turns
+"too fast": none of them played, since Kodi plays "visible" and "hidden" animations only on a skin condition, not on
+`setVisible` (F73); every animation is now a conditional one that is always true, which Kodi plays from its start on
+a control's first frame. Then an irregular flash above as a page turned (F74): a new page is now added hidden and
+shown 0.1 s later, its animations waiting 0.25 s.
+
+Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
+section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
+description in Kodi's library; for such an album Claude looks it up on the web (the CLI's WebSearch and WebFetch, no
+other tools) and writes a note of 3 to 5 sentences: when and where it was recorded and released, who made it, what it
+sounds like, where it stands in the artist's work. Once per album, when the screen first shows a song of it, kept in
+`playback_albums.json`; an album it finds nothing reliable about (a compilation of the listener's own) is kept as
+such and not asked again. The note's page says where it comes from ("From the web by Claude: AllMusic, Discogs"),
+and the window below turns to it when it comes in (11 to 20 s in the first tries). A second switch, "Look up albums
+on the web" (on by default), leaves it to Kodi's library. The same day, the pace became settings in that section too
+(the listener: everything of this global feature on a page of its own): "Seconds per page above" (5 to 60, 15 by
+default) and "Seconds per page below" (15 to 300, 60 by default).
 
 Suggestions workflow, a draft to settle with the listener:
 
