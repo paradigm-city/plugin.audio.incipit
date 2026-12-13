@@ -669,6 +669,7 @@ class Window:
     def addControls(self, controls):
         for control in controls:
             control.window = self
+            control.visible_when_added = control.visible  # as Kodi: setVisible before adding hides it from the start
         self.controls.extend(controls)
 
     def removeControls(self, controls):

@@ -555,6 +555,18 @@ class TurnSpecsTest(SourceTestCase):
                     self.assertEqual(event, "conditional", (page, colour, attributes))
                     self.assertIn(" condition=true", attributes, (page, colour))
 
+    def test_held_animations_start_later(self):
+        anims = [("conditional", "effect=fade start=0 end=100 time=900 condition=true"),
+                 ("conditional", "effect=slide start=0,14 end=0,0 time=900 tween=cubic easing=out delay=72 "
+                                 "condition=true"),
+                 ("conditional", "effect=fade start=100 end=45 time=2600 condition=true pulse=true")]
+        self.assertEqual(playback_screen.held(anims, 250), [
+            ("conditional", "effect=fade start=0 end=100 time=900 delay=250 condition=true"),
+            ("conditional", "effect=slide start=0,14 end=0,0 time=900 tween=cubic easing=out delay=322 "
+                            "condition=true"),
+            ("conditional", "effect=fade start=100 end=45 time=2600 delay=250 condition=true pulse=true")])
+        self.assertEqual(playback_screen.held(anims, 0), anims)
+
     def test_the_glow_and_the_sheen_pictures_are_there(self):
         for path in (playback_screen.GLOW_IMAGE, playback_screen.SHEEN_IMAGE):
             self.assertTrue(os.path.isfile(path), path)
@@ -606,12 +618,15 @@ class TurnTest(ScreenCase):
         # Played from its start as it is set (Kodi plays "hidden" only when a skin condition changes, F73); the
         # control stays visible while it fades.
         self.assertTrue(all(control.animations == [("conditional", "effect=fade start=100 end=0 time=720 "
-                                                                   "condition=true")]
+                                                                   "delay=250 condition=true")]
                             and control.visible for control in old))
         self.assertTrue(set(old) <= set(kodi.window_controls[VIS]))
         new = self.screen.upper.content
-        self.assertTrue(all(control.animations == [("conditional", "effect=fade start=0 end=100 time=900 condition=true")]
+        self.assertTrue(all(control.animations == [("conditional", "effect=fade start=0 end=100 time=900 "
+                                                                   "delay=250 condition=true")]
                             for control in new))
+        # Added hidden, shown after a pause (F74): never drawn before Kodi has worked out its animation.
+        self.assertTrue(all(control.visible_when_added is False and control.visible for control in new))
         self.assertGreater(kodi.window_controls[VIS].index(new[0]), kodi.window_controls[VIS].index(old[-1]))
         self.tick()  # a second later it is gone
         self.assertEqual(self.leaving(), [])
@@ -631,6 +646,40 @@ class TurnTest(ScreenCase):
             self.assertNotIn(flash, self.leaving(), role)  # dropped, not faded out from full again
             self.assertNotIn(flash, kodi.window_controls[VIS], role)
             self.assertTrue(self.leaving(), role)  # the page itself still fades out
+
+    def test_a_new_page_is_added_hidden_and_shown_after_a_pause(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        sleeps = kodi.sleeps
+        self.tick(UPPER)
+        self.assertEqual(kodi.sleeps, sleeps + 1)  # SETTLE_MS, once for the page that turned
+        self.assertTrue(all(control.visible_when_added is False and control.visible
+                            for control in self.screen.upper.content))
+        kodi.settings["playback_screen_page_turn"] = "0"  # no animation: no pause
+        self.tick()
+        sleeps = kodi.sleeps
+        self.tick(UPPER)
+        self.assertEqual(kodi.sleeps, sleeps)
+        self.assertTrue(all(control.visible for control in self.screen.upper.content))
+
+    def test_a_picture_still_growing_keeps_its_size_while_it_fades(self):
+        kodi.settings["playback_screen_page_turn"] = "6"  # crossfade with slow zoom
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        hero = next(control for control, role in zip(self.screen.upper.content, self.screen.upper.roles)
+                    if role == "hero")
+        self.tick(4)
+        kodi.go_to(1)
+        kodi.info_labels["MusicPlayer.Title"] = "Song 2"
+        self.tick()  # a new song: the page turns 5 s after it came, its picture a third grown
+        self.assertIn(hero, self.leaving())
+        self.assertEqual(hero.animations[0], ("conditional", "effect=zoom start=98.0 end=98.0 center=auto time=1 "
+                                                             "condition=true"))
+        self.assertIn("effect=fade start=100 end=0", hero.animations[1][1])
+        others = [control for control in self.leaving() if control is not hero]
+        self.assertTrue(all(len(control.animations) == 1 for control in others))
 
     def test_without_animation_the_page_before_goes_at_once(self):
         kodi.settings["playback_screen_page_turn"] = "0"
