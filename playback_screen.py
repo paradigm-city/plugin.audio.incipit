@@ -9,8 +9,9 @@ always. Each window shows one page at a time and turns to the next in place (a f
   sound, what comes next. A new song starts it again with the song; then it turns every UPPER_SECONDS (a setting).
 - "Context", below: beyond what is played, slower (LOWER_SECONDS, a setting) and never at the same moment as the one
   above.
-  The artist's and the album's description from Kodi's library, a long one in parts at its paragraphs (a new song
-  turns the window to a new artist, a few seconds after the one above); for an album Kodi's library has no
+  The artist's and the album's description from Kodi's library, a long one scrolling within the page's time, only a
+  very long one in parts at its paragraphs (a new song turns the window to a new artist, a few seconds after the one
+  above); for an album Kodi's library has no
   description of, a note Claude writes from the web, once per album (AlbumNotes); the music's background, era and
   scene, written by Claude when the screen is first shown for a station or mix (the listener's choice: only when it
   is looked at) and kept with it; how the station came about and moved; its
@@ -52,7 +53,16 @@ TITLE_CHARS, SMALL_CHARS, BODY_CHARS = 32, 44, 60  # about as many characters as
 UPPER_BODY_LINES, LOWER_BODY_LINES = 4, 3
 CARD = "E6101318"
 TEXT, TEXT_BODY, TEXT_META = "FFFFFFFF", "E0FFFFFF", "99FFFFFF"
+XBFONT_RIGHT = 0x00000001  # a label's text right-aligned (Kodi's guilib/GUIFont.h)
 DOT, DOT_STEP = 12, 22  # the page dots: size and distance
+DOT_STEP_TIGHT = 16  # many pages: the dots move closer; more than fit even so, a counter ("3 / 20") instead
+KICKER_CHAR = 14  # about how wide a character of the kicker is (bold capitals): the dots stay right of it
+# A text longer than the window below scrolls (Kodi's text box scrolls itself) instead of being cut into many pages:
+# it stands still a moment, moves up a line at a time, and its end stays a moment before the page turns. Only a text
+# too long to scroll by within a page's time (Settings > Screen) comes in parts, each scrolled by within that time.
+SCROLL_DELAY, SCROLL_END = 6, 6  # seconds: before the text moves, and its end before the page turns
+SCROLL_LINE_FAST, SCROLL_LINE_SLOW = 2.5, 4.0  # seconds a line takes at most and at least (what can be read)
+WRAP_CHARS = BODY_CHARS - 6  # a scrolled text's lines counted on the safe side (Kodi wraps at words)
 FADE_IN = [("visible", "effect=fade start=0 end=100 time=500")]
 
 MEDIA = os.path.join(xbmcaddon.Addon().getAddonInfo("path"), "resources", "skins", "Default", "media")
@@ -306,41 +316,54 @@ def lines_needed(text: str, chars: int = BODY_CHARS) -> int:
     return sum(max(1, -(-len(line) // chars)) for line in str(text or "").splitlines())
 
 
-def chunks(text: str, lines: int) -> list[str]:
-    """A long text in parts that fit the window below (lines of it), split at its paragraphs; paragraphs that fit
-    together share a part, a paragraph too long for one is split at its sentences (a sentence too long, at a word)."""
+def chunks(text: str, lines: int, chars: int = BODY_CHARS) -> list[str]:
+    """A long text in as few parts of at most lines (of chars) as it takes, each filled up and ending at a sentence
+    (a sentence too long for a part goes on in the next at a word: nothing is cut off); paragraphs stay lines."""
     text = str(text or "").replace("[CR]", "\n").replace("\r", "")
-    pieces: list[str] = []
+    parts: list[str] = []
+    current = ""
     for paragraph in (part.strip() for part in re.split(r"\n\s*\n|\n", text)):
         if not paragraph:
             continue
-        if lines_needed(paragraph) <= lines:
-            pieces.append(paragraph)
-            continue
-        current = ""
+        starts = True  # the paragraph's first sentence goes on a line of its own
         for sentence in re.split(r"(?<=[.!?])\s+", paragraph):
-            # a sentence too long for one part goes on in the next, at a word: nothing is cut off
-            for word in [sentence] if lines_needed(sentence) <= lines else sentence.split(" "):
-                joined = f"{current} {word}".strip()
-                if current and lines_needed(joined) > lines:
-                    pieces.append(current)
+            for word in [sentence] if lines_needed(sentence, chars) <= lines else sentence.split(" "):
+                joined = f"{current}{chr(10) if starts else ' '}{word}" if current else word
+                if current and lines_needed(joined, chars) > lines:
+                    parts.append(current)
                     joined = word
-                current = joined
-        if current:
-            pieces.append(current)
-    parts: list[str] = []
-    for piece in pieces:  # short paragraphs together, as long as they fit
-        if parts and lines_needed(f"{parts[-1]}\n{piece}") <= lines:
-            parts[-1] = f"{parts[-1]}\n{piece}"
-        else:
-            parts.append(piece)
+                current, starts = joined, False
+    if current:
+        parts.append(current)
     return parts
 
 
-def text_pages(kind: str, kicker: str, title: str, text: str, source: str) -> list[dict]:
-    """A text in parts that fit the window below, each a page; the meta line tells where it comes from."""
-    body_lines = LOWER_BODY_LINES + (1 if len(title) <= SMALL_CHARS else 0)
-    parts = chunks(text, body_lines)
+def lower_visible_lines(title: str) -> int:
+    """How many body lines the window below shows at once under a title of one line or two."""
+    return LOWER_BODY_LINES + (1 if len(shorten(title, 2 * SMALL_CHARS)) <= SMALL_CHARS else 0)
+
+
+def scroll_lines(seconds: int, visible: int) -> int:
+    """The most lines a page below can hold: those shown at once, and as many more as scroll by within its time at
+    the fastest pace that can still be read."""
+    return visible + max(0, int((seconds - SCROLL_DELAY - SCROLL_END) / SCROLL_LINE_FAST))
+
+
+def scroll_timing(body: str, visible: int, seconds: int) -> tuple[int, int, int] | None:
+    """How a text longer than the window scrolls, for Kodi's text box (autoScroll): (ms before it moves, ms a line
+    takes, ms its end stays before it starts again), so that all of it has gone by within the page's time; None for a
+    text that fits."""
+    lines = lines_needed(body, WRAP_CHARS)
+    if lines <= visible:
+        return None
+    line = (seconds - SCROLL_DELAY - SCROLL_END) / (lines - visible)
+    return SCROLL_DELAY * 1000, int(1000 * min(SCROLL_LINE_SLOW, max(1.0, line))), SCROLL_END * 1000
+
+
+def text_pages(kind: str, kicker: str, title: str, text: str, source: str, seconds: int = LOWER_SECONDS) -> list[dict]:
+    """A text for the window below: one page that scrolls; only a text too long to scroll by within a page's time
+    (seconds) in parts, each a page. The meta line tells where it comes from."""
+    parts = chunks(text, scroll_lines(seconds, lower_visible_lines(title)), WRAP_CHARS)
     return [dict(page(kind, kicker, title, part, source + (f" · {number} of {len(parts)}" if len(parts) > 1 else "")),
                  part=number) for number, part in enumerate(parts, start=1)]
 
@@ -354,9 +377,10 @@ def album_facts() -> dict:
             "label": label("MusicPlayer.Property(Album_Label)"), "song": label("MusicPlayer.Title")}
 
 
-def library_pages(album_note=None) -> list[dict]:
-    """The artist's and the album's description from Kodi's library (what the scrapers brought), in parts that fit
-    the window below. An album without one gets album_note(album_facts()) if that has one: {"text", "source"}."""
+def library_pages(album_note=None, seconds: int = LOWER_SECONDS) -> list[dict]:
+    """The artist's and the album's description from Kodi's library (what the scrapers brought), each a page that
+    scrolls (a very long one in parts, text_pages). An album without one gets album_note(album_facts()) if that has
+    one: {"text", "source"}."""
     label = xbmc.getInfoLabel
     facts = album_facts()
     album, year = facts["album"], facts["year"]
@@ -364,14 +388,14 @@ def library_pages(album_note=None) -> list[dict]:
     pages = []
     artist, biography = label("MusicPlayer.Artist"), label("MusicPlayer.Property(Artist_Description)")
     if artist and biography.strip():
-        pages += text_pages("artist", "The artist", artist, biography, "From Kodi's library")
+        pages += text_pages("artist", "The artist", artist, biography, "From Kodi's library", seconds)
     if album_title:
         description = label("MusicPlayer.Property(Album_Description)")
         note = None if description.strip() or not album_note else album_note(facts)
         if description.strip():
-            pages += text_pages("album", "The album", album_title, description, "From Kodi's library")
+            pages += text_pages("album", "The album", album_title, description, "From Kodi's library", seconds)
         elif note:
-            pages += text_pages("album", "The album", album_title, note["text"], note["source"])
+            pages += text_pages("album", "The album", album_title, note["text"], note["source"], seconds)
     return pages
 
 
@@ -389,14 +413,16 @@ def playing_source(plugin) -> tuple[str, object]:
 
 
 def build_pages(plugin, now: float, context: "ContextNotes | None" = None,
-                albums: "AlbumNotes | None" = None) -> tuple[list[dict], list[dict]]:
-    """(On air pages, context pages), each in its order; ([], []) when neither a station nor a mix plays."""
+                albums: "AlbumNotes | None" = None,
+                lower_seconds: int = LOWER_SECONDS) -> tuple[list[dict], list[dict]]:
+    """(On air pages, context pages), each in its order; ([], []) when neither a station nor a mix plays. A page
+    below stays lower_seconds: how much of a long text it can scroll by."""
     kind, source = playing_source(plugin)
     if not kind:
         return [], []
     upper, lower = station_pages(plugin, source, now) if kind == "station" else mix_pages(plugin, source)
     upper = [song_page()] + upper + [up_next_page()]
-    lower = library_pages((lambda facts: albums.note(plugin, facts)) if albums else None) + lower
+    lower = library_pages((lambda facts: albums.note(plugin, facts)) if albums else None, lower_seconds) + lower
     if context:
         lower = context.pages(plugin, kind, source) + lower
     upper = sorted((item for item in upper if item), key=lambda item: UPPER_ORDER.index(item["kind"]))
@@ -671,13 +697,19 @@ class AlbumNotes:
 
 # --- The windows ---------------------------------------------------------------------------------------------------
 
-def dots(right: int, y: int, index: int, count: int) -> list[dict]:
-    """A dot per page, right-aligned, the shown one in the highlight colour: pictures (incipit-dot.png, tinted), so no
-    font needs the characters."""
+def dots(right: int, y: int, index: int, count: int, room: int = COLUMN_WIDTH) -> list[dict]:
+    """A dot per page, right-aligned within room (the width right of the kicker), the shown one in the highlight
+    colour: pictures (incipit-dot.png, tinted), so no font needs the characters. Too many for the room even when
+    closer together: a counter instead ("3 / 20")."""
     if count < 2:
         return []
-    left = right - (count - 1) * DOT_STEP - DOT
-    return [{"type": "image", "x": left + number * DOT_STEP, "y": y, "w": DOT, "h": DOT, "file": DOT_IMAGE,
+    step = next((step for step in (DOT_STEP, DOT_STEP_TIGHT) if (count - 1) * step + DOT <= room), 0)
+    if not step:
+        return [{"type": "label", "x": right - room, "y": y - (LINE["kicker"] - DOT) // 2, "w": room,
+                 "h": LINE["kicker"], "font": FONTS["kicker"], "color": TEXT_META, "align": "right",
+                 "text": f"{index + 1} / {count}"}]
+    left = right - (count - 1) * step - DOT
+    return [{"type": "image", "x": left + number * step, "y": y, "w": DOT, "h": DOT, "file": DOT_IMAGE,
              "color": "accent" if number == index else TEXT_META, "dot": True} for number in range(count)]
 
 
@@ -690,10 +722,12 @@ def lower_height() -> int:
     return PAD + LINE["kicker"] + 2 * LINE["small"] + LOWER_BODY_LINES * LINE["body"] + 10 + LINE["meta"] + PAD
 
 
-def window_layout(width: int, which: str, item: dict, index: int, count: int, image: str = "") -> list[dict]:
+def window_layout(width: int, which: str, item: dict, index: int, count: int, image: str = "",
+                  seconds: int = LOWER_SECONDS) -> list[dict]:
     """The controls of one window showing one page: "upper" (a picture on top, a large headline) or "lower" (text
     only, smaller). Each is {"type": image|label|text, "x", "y", "w", "h", ...}; pure, so it can be tested. The
-    windows have a fixed height, so the one below stays where it is whatever the page above holds."""
+    windows have a fixed height, so the one below stays where it is whatever the page above holds. A text longer
+    than the window below scrolls within the page's time (seconds): its spec has "scroll" (scroll_timing)."""
     x, w = width - MARGIN - COLUMN_WIDTH, COLUMN_WIDTH
     inner = w - 2 * PAD
     upper = which == "upper"
@@ -710,7 +744,8 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     cy += PAD
     specs.append({"type": "label", "x": x + PAD, "y": cy, "w": inner, "h": LINE["kicker"], "font": FONTS["kicker"],
                   "color": "accent", "text": f"[B]{item['kicker'].upper()}[/B]"})
-    specs += dots(x + w - PAD, cy + (LINE["kicker"] - DOT) // 2, index, count)
+    room = inner - len(item["kicker"]) * KICKER_CHAR - 2 * GAP
+    specs += dots(x + w - PAD, cy + (LINE["kicker"] - DOT) // 2, index, count, room)
     cy += LINE["kicker"]
     font, line, chars = ("title", LINE["title"], TITLE_CHARS) if upper else ("small", LINE["small"], SMALL_CHARS)
     title = shorten(item["title"], 2 * chars)
@@ -718,8 +753,13 @@ def window_layout(width: int, which: str, item: dict, index: int, count: int, im
     specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": title_lines * line, "font": FONTS[font],
                   "color": TEXT, "text": title})
     cy += title_lines * line + 6
-    body = fit_lines(item.get("body") or "", UPPER_BODY_LINES if upper else LOWER_BODY_LINES + 2 - title_lines)
-    if body:
+    visible = UPPER_BODY_LINES if upper else LOWER_BODY_LINES + 2 - title_lines
+    scroll = None if upper else scroll_timing(item.get("body") or "", visible, seconds)
+    if scroll:  # the whole text in a box as high as the window shows; Kodi's text box scrolls it
+        specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": visible * LINE["body"],
+                      "font": FONTS["body"], "color": TEXT_BODY, "text": str(item["body"]).strip(),
+                      "scroll": scroll})
+    elif body := fit_lines(item.get("body") or "", visible):
         lines = sum(max(1, -(-len(part) // BODY_CHARS)) for part in body.splitlines())
         specs.append({"type": "text", "x": x + PAD, "y": cy, "w": inner, "h": lines * LINE["body"],
                       "font": FONTS["body"], "color": TEXT_BODY, "text": body})
@@ -793,7 +833,7 @@ class PlaybackScreen:
                      or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
         if not upper_due and not lower_due:
             return
-        upper, lower = build_pages(plugin, now, self.context, self.albums)
+        upper, lower = build_pages(plugin, now, self.context, self.albums, lower_seconds)
         if not upper:
             if self.controls:
                 self.hide("neither a station nor a mix plays")
@@ -857,8 +897,9 @@ class PlaybackScreen:
         width = kodi_window.getWidth() or 1920
         image = pages[index].get("image") or (xbmc.getInfoLabel("MusicPlayer.Cover") if window.which == "upper"
                                               else "")
-        specs = window_layout(width, window.which, pages[index], index, len(pages), image)
-        controls, texts = [], []
+        seconds = self.pace_seconds[1] if self.pace_seconds else LOWER_SECONDS
+        specs = window_layout(width, window.which, pages[index], index, len(pages), image, seconds)
+        controls, texts, scrolled = [], [], ""
         for spec in specs:
             color = self.accent if spec.get("color") == "accent" else spec.get("color")
             if spec["type"] == "image":  # Kodi takes no colorDiffuse=None: a picture is passed without one
@@ -867,15 +908,21 @@ class PlaybackScreen:
                                                aspectRatio=spec.get("aspect", 0), **tint)
             elif spec["type"] == "label":
                 control = xbmcgui.ControlLabel(spec["x"], spec["y"], spec["w"], spec["h"], spec["text"],
-                                               font=spec["font"], textColor=color)
+                                               font=spec["font"], textColor=color,
+                                               alignment=XBFONT_RIGHT if spec.get("align") == "right" else 0)
             else:
                 control = xbmcgui.ControlTextBox(spec["x"], spec["y"], spec["w"], spec["h"], font=spec["font"],
                                                  textColor=color)
-                texts.append((control, spec["text"]))
+                texts.append((control, spec["text"], spec.get("scroll")))
             controls.append(control)
         kodi_window.addControls(controls)
-        for control, text in texts:
+        for control, text, scroll in texts:
             control.setText(text)
+            if scroll:  # Kodi moves it: ms before it moves, ms a line takes, ms its end stays
+                control.autoScroll(*scroll)
+                scrolled = (f"; its text scrolls ({lines_needed(text, WRAP_CHARS)} lines, about "
+                            f"{len(text)} characters: still {scroll[0] // 1000} s, a line every "
+                            f"{scroll[1] / 1000:.1f} s, its end stays {scroll[2] // 1000} s)")
         for control in controls[2:]:  # the page fades in; the window itself stays
             control.setAnimations(FADE_IN)
             control.setVisible(False)
@@ -884,7 +931,7 @@ class PlaybackScreen:
         log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
                     f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
                     f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
-                    + (f", {why}" if why else "") + f"; {len(controls)} controls.")
+                    + (f", {why}" if why else "") + scrolled + f"; {len(controls)} controls.")
 
     def remove(self, window: PageWindow | None = None) -> None:
         for each in [window] if window else [self.upper, self.lower]:
