@@ -46,7 +46,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from logs import log_ai, log_general
+from logs import log_ai, log_screen
 
 VISUALISATION_WINDOW = 12006  # Kodi's full-screen music screen (WINDOW_VISUALISATION)
 UPPER_SECONDS, LOWER_SECONDS = 15, 60  # how long a page stays by default (Settings > Screen: PlaybackScreen.pace)
@@ -171,7 +171,7 @@ def song_rating(plugin, path: str) -> dict:
             finally:
                 store.close()
         except Exception as exc:
-            log_general(f"Playback screen: no rating for {path!r} ({exc}).", xbmc.LOGWARNING)
+            log_screen(f"Playback screen: no rating for {path!r} ({exc}).", xbmc.LOGWARNING)
         if len(RATINGS) > 500:
             RATINGS.clear()
         if rating:
@@ -971,7 +971,7 @@ def artwork_colour(path: str) -> str:
     except Exception as exc:
         why = f"not readable ({exc})" if readable else "no file of it found"
     ARTWORK_COLOURS[path] = colour
-    log_general(f"Playback screen: the artwork's colour of {path}: " + (f"#{colour}." if colour else f"none, {why}."))
+    log_screen(f"Playback screen: the artwork's colour of {path}: " + (f"#{colour}." if colour else f"none, {why}."))
     return colour
 
 
@@ -1029,13 +1029,13 @@ class PlaybackScreen:
         if not plugin.get_setting_bool("playback_screen", True):
             if not self.turned_off:
                 self.turned_off = True
-                log_general("Playback screen: off (Settings > Screen > Show the playback screen).")
+                log_screen("Playback screen: off (Settings > Screen > Show the playback screen).")
             if self.controls:
                 self.hide("turned off in the settings")
             return
         if self.turned_off:
             self.turned_off = False
-            log_general("Playback screen: on again (Settings > Screen > Show the playback screen).")
+            log_screen("Playback screen: on again (Settings > Screen > Show the playback screen).")
         upper_seconds, lower_seconds = self.pace(plugin)
         self.look(plugin)
         try:
@@ -1100,9 +1100,9 @@ class PlaybackScreen:
         upper = max(5, plugin.get_setting_int("playback_screen_upper_seconds", 15))
         lower = max(15, plugin.get_setting_int("playback_screen_lower_seconds", 60))
         if (upper, lower) != self.pace_seconds:
-            log_general(f"Playback screen: a page stays {upper} s above and {lower} s below (Settings > Screen)"
-                        + (f"; before {self.pace_seconds[0]} s and {self.pace_seconds[1]} s." if self.pace_seconds
-                           else "."))
+            log_screen(f"Playback screen: a page stays {upper} s above and {lower} s below (Settings > Screen)"
+                       + (f"; before {self.pace_seconds[0]} s and {self.pace_seconds[1]} s." if self.pace_seconds
+                          else "."))
             self.pace_seconds = (upper, lower)
         return upper, lower
 
@@ -1112,15 +1112,15 @@ class PlaybackScreen:
         the windows are drawn anew)."""
         opacity = min(100, max(0, plugin.get_setting_int("playback_screen_opacity", 90)))
         if opacity != self.opacity:
-            log_general(f"Playback screen: the windows are {opacity} % opaque (colour {card_colour(opacity)}, "
-                        f"Settings > Screen)" + (f"; before {self.opacity} %." if self.opacity is not None else "."))
+            log_screen(f"Playback screen: the windows are {opacity} % opaque (colour {card_colour(opacity)}, "
+                       f"Settings > Screen)" + (f"; before {self.opacity} %." if self.opacity is not None else "."))
             self.opacity = opacity
         text = min(100, max(20, plugin.get_setting_int("playback_screen_content_opacity", 100)))
         if text != self.content_opacity:
-            log_general(f"Playback screen: the text and the artwork are {text} % opaque (headline "
-                        f"{faded(TEXT, text)}, body {faded(TEXT_BODY, text)}, small print {faded(TEXT_META, text)}; "
-                        f"the kicker, the dots and the artwork above {faded('FFFFFFFF', text)}; Settings > Screen)"
-                        + (f"; before {self.content_opacity} %." if self.content_opacity is not None else "."))
+            log_screen(f"Playback screen: the text and the artwork are {text} % opaque (headline "
+                       f"{faded(TEXT, text)}, body {faded(TEXT_BODY, text)}, small print {faded(TEXT_META, text)}; "
+                       f"the kicker, the dots and the artwork above {faded('FFFFFFFF', text)}; Settings > Screen)"
+                       + (f"; before {self.content_opacity} %." if self.content_opacity is not None else "."))
             self.content_opacity = text
         page = plugin.get_setting_int("playback_screen_page_turn", 2)
         colour = plugin.get_setting_int("playback_screen_colour_turn", 0)
@@ -1132,12 +1132,12 @@ class PlaybackScreen:
                     COLOUR_TURNS[colour] if 0 <= colour < len(COLOUR_TURNS) else COLOUR_TURNS[COLOUR_TURN],
                     round(min(2.0, max(0.5, transition)), 1))
         if turn != self.turn:
-            log_general(f"Playback screen: a page turns with {TURN_NAMES[turn.page]}, its colour with "
-                        f"{TURN_NAMES[turn.colour]}, in {turn.transition:.1f} s" + (
-                            f" (the old page fades out in {OUT_SHARE * turn.transition:.1f} s)"
-                            if page_out(turn) else "") + " (Settings > Screen)"
-                        + (f"; before {TURN_NAMES[self.turn.page]}, {TURN_NAMES[self.turn.colour]}, "
-                           f"{self.turn.transition:.1f} s." if self.turn else "."))
+            log_screen(f"Playback screen: a page turns with {TURN_NAMES[turn.page]}, its colour with "
+                       f"{TURN_NAMES[turn.colour]}, in {turn.transition:.1f} s" + (
+                           f" (the old page fades out in {OUT_SHARE * turn.transition:.1f} s)"
+                           if page_out(turn) else "") + " (Settings > Screen)"
+                       + (f"; before {TURN_NAMES[self.turn.page]}, {TURN_NAMES[self.turn.colour]}, "
+                          f"{self.turn.transition:.1f} s." if self.turn else "."))
             self.turn = turn
         return opacity, text
 
@@ -1218,19 +1218,19 @@ class PlaybackScreen:
             xbmc.sleep(SETTLE_MS)
         for control in window.content:
             control.setVisible(True)
-        log_general(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
-                    f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
-                    f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
-                    + (f", {why}" if why else "") + scrolled
-                    + (f"; stays {self.pace_seconds[1] + window.extra:.1f} s ({self.pace_seconds[1]} s and "
-                       f"{window.extra:.1f} s at random)" if window.which == "lower" and self.pace_seconds else "")
-                    + f"; comes in with {TURN_NAMES[look.page]}"
-                    + (f" and {TURN_NAMES[look.colour]}" if look.colour != "none" else "") + f" ({look.transition:.1f} s"
-                    + (f", the window's colour #{art[2:]}" if art else "")
-                    + (f"; added hidden, shown {SETTLE_MS / 1000:.1f} s later; the animations start "
-                       f"{HOLD_MS / 1000:.2f} s later" if animated else "") + ")"
-                    + (f", over the page before ({len(window.leaving)} controls leaving)" if window.leaving else "")
-                    + f"; {len(window.controls)} controls.")
+        log_screen(f"Playback screen, {window.which} window: page {index + 1} of {len(pages)} "
+                   f"({', '.join(item['kind'] for item in pages)}), {pages[index]['kind']} "
+                   f"{pages[index]['title']!r}" + (f" ({pages[index]['meta']})" if pages[index].get("meta") else "")
+                   + (f", {why}" if why else "") + scrolled
+                   + (f"; stays {self.pace_seconds[1] + window.extra:.1f} s ({self.pace_seconds[1]} s and "
+                      f"{window.extra:.1f} s at random)" if window.which == "lower" and self.pace_seconds else "")
+                   + f"; comes in with {TURN_NAMES[look.page]}"
+                   + (f" and {TURN_NAMES[look.colour]}" if look.colour != "none" else "") + f" ({look.transition:.1f} s"
+                   + (f", the window's colour #{art[2:]}" if art else "")
+                   + (f"; added hidden, shown {SETTLE_MS / 1000:.1f} s later; the animations start "
+                      f"{HOLD_MS / 1000:.2f} s later" if animated else "") + ")"
+                   + (f", over the page before ({len(window.leaving)} controls leaving)" if window.leaving else "")
+                   + f"; {len(window.controls)} controls.")
 
     def build(self, kodi_window, specs: list[dict], hidden: bool = False) -> tuple[list, list]:
         """Kodi's controls for the specs, added to the window: (the controls, [(text box, its text, its scroll)]).
@@ -1270,7 +1270,7 @@ class PlaybackScreen:
         try:
             self.window.removeControls(controls)
         except Exception as exc:  # Kodi unloads the window when it is left: its controls are gone with it
-            log_general(f"Playback screen: the controls were gone already ({exc}).", xbmc.LOGWARNING)
+            log_screen(f"Playback screen: the controls were gone already ({exc}).", xbmc.LOGWARNING)
 
     def remove(self, window: PageWindow | None = None) -> None:
         for each in [window] if window else [self.upper, self.lower]:
@@ -1282,4 +1282,4 @@ class PlaybackScreen:
         self.window = None  # a new one next time: Kodi may have made the window anew meanwhile
         self.upper, self.lower, self.song = PageWindow("upper"), PageWindow("lower"), ""
         self.lower_restart, self.lower_about, self.album_pending = False, (), False
-        log_general(f"Playback screen hidden: {why}.")
+        log_screen(f"Playback screen hidden: {why}.")

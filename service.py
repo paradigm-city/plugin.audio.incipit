@@ -25,7 +25,7 @@ import xbmcgui
 import xbmcvfs
 
 import logs
-from logs import ADDON_ID, log_ai, log_checks, log_discovery, log_general, log_mixing, log_radio
+from logs import ADDON_ID, log_ai, log_checks, log_discovery, log_general, log_mixing, log_radio, log_screen
 from playback_screen import PlaybackScreen
 
 
@@ -3798,7 +3798,7 @@ def main() -> None:
         try:
             playback_screen.tick()
         except Exception as exc:
-            log_general(f"Playback screen tick failed: {exc}", xbmc.LOGERROR)
+            log_screen(f"Playback screen tick failed: {exc}", xbmc.LOGERROR)
 
         try:
             run_mix_assist_tick()
