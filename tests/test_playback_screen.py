@@ -515,7 +515,8 @@ class ScreenSettingTest(ScreenCase):
         root = ElementTree.parse(os.path.join(fake_kodi.ADDON_DIR, "resources", "settings.xml")).getroot()
         defaults = {node.get("id"): node.findtext("default") for node in root.iter("setting")}
         self.assertEqual((defaults["playback_screen_upper_seconds"], defaults["playback_screen_lower_seconds"],
-                          defaults["playback_screen_opacity"]), (str(UPPER), str(LOWER), str(playback_screen.OPACITY)))
+                          defaults["playback_screen_opacity"], defaults["playback_screen_content_opacity"]),
+                         (str(UPPER), str(LOWER), str(playback_screen.OPACITY), str(playback_screen.CONTENT_OPACITY)))
 
     def cards(self):
         """The colour of each window's card (its first control)."""
@@ -539,6 +540,40 @@ class ScreenSettingTest(ScreenCase):
         self.assertTrue(texts)  # the text stays
         self.assertEqual(playback_screen.card_colour(100), "FF101318")
         self.assertEqual(playback_screen.card_colour(150), "FF101318")
+
+    def text_colours(self, which):
+        """Each text's colour, and each page dot's, in the window."""
+        return [control.kwargs.get("textColor") or control.kwargs.get("colorDiffuse")
+                for control in getattr(self.screen, which).controls
+                if not isinstance(control, fake_kodi.ControlImage) or control.args[0] == playback_screen.DOT_IMAGE]
+
+    def test_how_opaque_the_text_and_artwork_are_is_a_setting(self):
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        full = self.text_colours("upper")
+        self.assertIn("FFFFFFFF", full)  # the headline, at full strength by default
+        self.assertIn(self.screen.accent, full)  # the kicker and the shown page's dot
+        kodi.settings["playback_screen_content_opacity"] = "50"
+        kodi.window_id = 10140
+        self.tick()
+        kodi.window_id = VIS
+        self.tick()
+        for which in ("upper", "lower"):
+            half = self.text_colours(which)
+            self.assertTrue(half)
+            for colour in half:  # every one at half its own alpha, its colour kept
+                self.assertIn(colour[2:], {"FFFFFF", self.screen.accent[2:]})
+            self.assertIn("80FFFFFF", half)  # the headline: FF at 50 %
+            self.assertIn("70FFFFFF", half + self.text_colours("lower"))  # the body: E0 at 50 %
+        self.assertEqual(self.cards(), ["E6101318", "E6101318"])  # the windows stay as they were
+        cover = [control for control in self.screen.upper.controls if isinstance(control, fake_kodi.ControlImage)
+                 and control.args[0] not in (playback_screen.WHITE, playback_screen.DOT_IMAGE)]
+        self.assertEqual([control.kwargs["colorDiffuse"] for control in cover], ["80FFFFFF"])  # the artwork too
+        kodi.settings["playback_screen_content_opacity"] = "0"  # below the slider's least: 20 %
+        self.tick(UPPER)
+        self.assertIn("33FFFFFF", self.text_colours("upper"))
+        self.assertEqual(playback_screen.faded("E0FFFFFF", 50), "70FFFFFF")
 
 
 class AlbumNoteTest(ScreenCase):
