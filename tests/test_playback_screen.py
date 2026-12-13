@@ -510,6 +510,37 @@ class ScreenSettingTest(ScreenCase):
             self.tick()
         self.assertNotEqual(self.screen.lower.shown_ts, lower)
 
+    def lower_turns_after(self, extra):
+        """How long the first page below stays when the random part of its time is extra (the window above turns
+        after 50 s, so it doesn't hold the one below back)."""
+        kodi.settings["playback_screen_upper_seconds"] = "50"
+        with mock.patch.object(playback_screen.random, "uniform", mock.Mock(return_value=extra)) as uniform:
+            self.start_station()
+            kodi.window_id = VIS
+            self.tick()
+            shown = self.screen.lower.shown_ts
+            self.assertEqual(self.screen.lower.extra, extra)
+            for _ in range(LOWER + playback_screen.QUIET_SECONDS + 5):
+                self.tick()
+                if self.screen.lower.shown_ts != shown:
+                    break
+        uniform.assert_called_with(0, playback_screen.LOWER_JITTER)
+        self.assertEqual(self.screen.upper.extra, 0.0)  # the window above keeps its pace exactly
+        return self.screen.lower.shown_ts - shown
+
+    def test_each_page_below_stays_up_to_two_seconds_longer_at_random(self):
+        self.assertEqual(playback_screen.LOWER_JITTER, 2.0)
+        self.assertEqual(self.lower_turns_after(2.0), LOWER + 2)
+
+    def test_without_the_random_part_the_page_below_turns_at_its_pace(self):
+        self.assertEqual(self.lower_turns_after(0.0), LOWER)
+
+    def test_both_paces_go_in_steps_of_five_seconds(self):
+        from xml.etree import ElementTree
+        root = ElementTree.parse(os.path.join(fake_kodi.ADDON_DIR, "resources", "settings.xml")).getroot()
+        steps = {node.get("id"): node.findtext("constraints/step") for node in root.iter("setting")}
+        self.assertEqual((steps["playback_screen_upper_seconds"], steps["playback_screen_lower_seconds"]), ("5", "5"))
+
     def test_the_defaults_are_the_settings_defaults(self):
         from xml.etree import ElementTree
         root = ElementTree.parse(os.path.join(fake_kodi.ADDON_DIR, "resources", "settings.xml")).getroot()
