@@ -536,6 +536,14 @@ msgctxt "#30712"
 msgid "The background check of saved mixes: missing files, the library's state, repair candidates with their scores, and every repair made."
 msgstr ""
 
+msgctxt "#30713"
+msgid "Playback screen"
+msgstr ""
+
+msgctxt "#30714"
+msgid "Every page the playback screen shows above and below (what it says, how long it stays, how its text scrolls, how it comes in), its settings as they change, the artwork's colour, and when it is hidden. The notes Claude writes for it are logged under AI Mix Assist."
+msgstr ""
+
 msgctxt "#30806"
 msgid "Sound engine"
 msgstr ""

@@ -302,7 +302,8 @@ class ServiceStartupLogTest(KodiTestCase):
         self.log_everything()
         service.main()
         self.assertEqual(len(self.start_lines()), 1)
-        self.assertIn("logging: general on, mixing on, ai on, radio on, discovery on, checks on.", self.start_lines()[0][0])
+        self.assertIn("logging: general on, mixing on, ai on, radio on, discovery on, checks on, "
+                      "screen on.", self.start_lines()[0][0])
 
     def test_service_start_message_has_a_single_addon_prefix(self):
         service.main()

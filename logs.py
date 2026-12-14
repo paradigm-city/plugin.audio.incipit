@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Logging by area, shared by the plugin and the service.
 
-Settings > Logging has a switch per area: General, Mixing, AI Mix Assist, Radio, Discovery mode and Saved-mix
-checks. With an area's switch on, its detailed messages go to kodi.log; errors and warnings always do. Every line
+Settings > Logging has a switch per area: General, Mixing, AI Mix Assist, Radio, Discovery mode, Saved-mix checks
+and Playback screen. With an area's switch on, its detailed messages go to kodi.log; errors and warnings always do. Every line
 names its area, e.g. "[plugin.audio.incipit] [radio] Radio mode: ...", so one area can be read on its own.
 """
 
@@ -28,6 +28,7 @@ AREAS = {
     "radio": "log_radio",
     "discovery": "log_discovery",
     "checks": "log_checks",
+    "screen": "log_screen",  # the playback screen (I36); in "general" until 2026-12-13
 }
 # Until October 2026 there was one switch for the plugin and one for the service.
 OLD_SWITCHES = ("plugin_extended_logging", "service_extended_logging")
@@ -77,6 +78,10 @@ def log_discovery(message: str, level: int = xbmc.LOGINFO, always: bool = False)
 
 def log_checks(message: str, level: int = xbmc.LOGINFO, always: bool = False) -> None:
     write("checks", message, level, always)
+
+
+def log_screen(message: str, level: int = xbmc.LOGINFO, always: bool = False) -> None:
+    write("screen", message, level, always)
 
 
 def migrate_old_switches() -> bool:

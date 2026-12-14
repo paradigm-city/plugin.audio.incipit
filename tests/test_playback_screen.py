@@ -744,6 +744,22 @@ class TurnTest(ScreenCase):
         self.assertEqual(self.leaving(), [old_tint])
 
 
+class ScreenLogTest(ScreenCase):
+    def test_the_screen_logs_in_its_own_area(self):
+        kodi.settings["log_screen"] = "false"
+        self.start_station()
+        kodi.logs.clear()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertFalse([message for message, _level in kodi.logs if "Playback screen" in message
+                          and "[ai]" not in message])  # off: nothing, though "general" is on
+        kodi.settings["log_screen"] = "true"
+        self.tick(UPPER)
+        screen = [message for message, _level in kodi.logs if "Playback screen" in message and "[ai]" not in message]
+        self.assertTrue(screen)
+        self.assertTrue(all(message.startswith("[plugin.audio.incipit] [screen] ") for message in screen))
+
+
 class ScreenSettingTest(ScreenCase):
     def test_the_screen_can_be_turned_off_and_on(self):
         self.start_station()

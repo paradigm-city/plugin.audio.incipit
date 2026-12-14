@@ -23,7 +23,7 @@ class AreaSwitchTest(KodiTestCase):
             logs.write(area, f"{name} message", level)
 
     def test_every_area_has_a_switch_and_a_logger(self):
-        self.assertEqual(list(logs.AREAS), ["general", "mixing", "ai", "radio", "discovery", "checks"])
+        self.assertEqual(list(logs.AREAS), ["general", "mixing", "ai", "radio", "discovery", "checks", "screen"])
         for area in logs.AREAS:
             with self.subTest(area=area):
                 getattr(logs, f"log_{area}")("hello")
@@ -57,7 +57,7 @@ class AreaSwitchTest(KodiTestCase):
     def test_switches_described(self):
         kodi.settings.update({"log_mixing": "true", "log_checks": "true"})
         self.assertEqual(logs.describe_switches(),
-                         "general off, mixing on, ai off, radio off, discovery off, checks on")
+                         "general off, mixing on, ai off, radio off, discovery off, checks on, screen off")
 
     def test_switches_are_off_by_default(self):
         for switch in logs.AREAS.values():
@@ -105,7 +105,7 @@ class MigrationTest(KodiTestCase):
         self.write_stored_settings(service_extended_logging="true")
         service.main()
         (line,) = [message for message, _level in kodi.logs if "Incipit service started." in message]
-        self.assertIn("checks on (turned on from the old extended logging switches).", line)
+        self.assertIn("screen on (turned on from the old extended logging switches).", line)
 
 
 class MixingLogTest(SourceTestCase):

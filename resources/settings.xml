@@ -499,6 +499,11 @@
                     <default>false</default>
                     <control type="toggle"/>
                 </setting>
+                <setting id="log_screen" type="boolean" label="30713" help="30714">
+                    <level>0</level>
+                    <default>false</default>
+                    <control type="toggle"/>
+                </setting>
             </group>
         </category>
     </section>
