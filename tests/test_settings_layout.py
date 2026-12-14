@@ -29,7 +29,8 @@ class LayoutTest(unittest.TestCase):
                                                  "playback_screen_lower_seconds", "playback_screen_opacity",
                                                  "playback_screen_content_opacity", "playback_screen_page_turn",
                                                  "playback_screen_colour_turn", "playback_screen_transition",
-                                                 "playback_screen_album_web"])
+                                                 "playback_screen_album_web",
+                                                 "playback_screen_discogs", "playback_screen_discogs_token"])
 
     def test_radio_and_mixing_have_their_own_values(self):
         found = categories()
