@@ -621,6 +621,12 @@ sheen fades in place, the slow zoom grows the picture to its size, not beyond). 
 a control's first frame. Then an irregular flash above as a page turned (F74): a new page is now added hidden and
 shown 0.1 s later, its animations waiting 0.25 s. The screen logs in its own area since 2026-12-13 (Settings > Logging > Playback screen, off by
 default; the notes Claude writes for it stay under AI Mix Assist).
+Discogs's markup (the listener, 2026-12-14): many descriptions in Kodi's library came from Discogs as Discogs writes
+them, names as numbers ("[a251429]", 2,302 of 13,349 artist descriptions), links and formatting. The screen makes
+them readable just in time (`discogs.py`), not in the library (a rescrape would bring the markup back; I64): names
+that are there kept, numbers as the names Discogs gives for them, looked up only for the text about to be shown and
+kept for good (`discogs_names.json`), links, formatting and Wikipedia's citation marks gone. Discogs refused look-ups
+without a personal access token (401), so the listener can enter one (Settings > Screen).
 
 Settings and albums from the web (the listener, 2026-12-09, after the prototype was merged into `main`): a new
 section **Screen** turns the screen on or off ("Show the playback screen", on by default). Many albums have no
@@ -746,6 +752,14 @@ Revisit if listening shows it.
 
 From concept_ai_mix_assist.md (*Build decisions*). Placing the labels of value sliders by the library's
 percentiles. Only needed for advanced sliders, which are not built.
+
+### I64 · Write the readable descriptions back into Kodi's library
+
+From a conversation, 2026-12-14. The playback screen decodes Discogs's markup just in time; Kodi's own artist and
+album information still shows it. An action could write the cleaned descriptions back (`AudioLibrary.SetArtistDetails`
+/ `SetAlbumDetails`) with the Discogs names collected by then. Parked: any rescrape brings the markup back, and
+writing into the library is riskier than reading it. The real fix belongs in the artist scraper, which could convert
+Discogs's markup when it stores a description.
 
 ## Done
 

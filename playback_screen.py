@@ -46,6 +46,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
+import discogs
 from logs import log_ai, log_screen
 
 VISUALISATION_WINDOW = 12006  # Kodi's full-screen music screen (WINDOW_VISUALISATION)
@@ -420,20 +421,28 @@ def album_facts() -> dict:
             "label": label("MusicPlayer.Property(Album_Label)"), "song": label("MusicPlayer.Title")}
 
 
-def library_pages(album_note=None, seconds: int = LOWER_SECONDS) -> list[dict]:
+def page_about(item: dict) -> str:
+    """What a page is about, as the Discogs names tell it: "the artist 'Gong'"."""
+    return f"the {item['kind']} {item['title']!r}"
+
+
+def library_pages(album_note=None, seconds: int = LOWER_SECONDS, names=None) -> list[dict]:
     """The artist's and the album's description from Kodi's library (what the scrapers brought), each a page that
     scrolls (a very long one in parts, text_pages). An album without one gets album_note(album_facts()) if that has
-    one: {"text", "source"}."""
+    one: {"text", "source"}. Discogs's markup is made readable: names(text, what it is about) with the names behind
+    Discogs's numbers (DiscogsNames.readable), or without them (discogs.readable)."""
     label = xbmc.getInfoLabel
+    readable = names or (lambda text, about: discogs.readable(text))
     facts = album_facts()
     album, year = facts["album"], facts["year"]
     album_title = f"{album} ({year})" if album and year else album
     pages = []
-    artist, biography = label("MusicPlayer.Artist"), label("MusicPlayer.Property(Artist_Description)")
+    artist = label("MusicPlayer.Artist")
+    biography = readable(label("MusicPlayer.Property(Artist_Description)"), f"the artist {artist!r}")
     if artist and biography.strip():
         pages += text_pages("artist", "The artist", artist, biography, "From Kodi's library", seconds)
     if album_title:
-        description = label("MusicPlayer.Property(Album_Description)")
+        description = readable(label("MusicPlayer.Property(Album_Description)"), f"the album {album_title!r}")
         note = None if description.strip() or not album_note else album_note(facts)
         if description.strip():
             pages += text_pages("album", "The album", album_title, description, "From Kodi's library", seconds)
@@ -457,15 +466,19 @@ def playing_source(plugin) -> tuple[str, object]:
 
 def build_pages(plugin, now: float, context: "ContextNotes | None" = None,
                 albums: "AlbumNotes | None" = None,
-                lower_seconds: int = LOWER_SECONDS) -> tuple[list[dict], list[dict]]:
+                lower_seconds: int = LOWER_SECONDS,
+                names: "discogs.DiscogsNames | None" = None) -> tuple[list[dict], list[dict]]:
     """(On air pages, context pages), each in its order; ([], []) when neither a station nor a mix plays. A page
-    below stays lower_seconds: how much of a long text it can scroll by."""
+    below stays lower_seconds: how much of a long text it can scroll by. names: the Discogs names, looked up when
+    the listener allows it ("playback_screen_discogs")."""
     kind, source = playing_source(plugin)
     if not kind:
         return [], []
     upper, lower = station_pages(plugin, source, now) if kind == "station" else mix_pages(plugin, source)
     upper = [song_page()] + upper + [up_next_page()]
-    lower = library_pages((lambda facts: albums.note(plugin, facts)) if albums else None, lower_seconds) + lower
+    look_up = plugin.get_setting_bool("playback_screen_discogs", True)
+    lower = library_pages((lambda facts: albums.note(plugin, facts)) if albums else None, lower_seconds,
+                          (lambda text, about: names.readable(text, about, look_up)) if names else None) + lower
     if context:
         lower = context.pages(plugin, kind, source) + lower
     upper = sorted((item for item in upper if item), key=lambda item: UPPER_ORDER.index(item["kind"]))
@@ -1005,6 +1018,9 @@ class PlaybackScreen:
         self.upper, self.lower = PageWindow("upper"), PageWindow("lower")
         self.context = ContextNotes()
         self.albums = AlbumNotes()
+        self.names = discogs.DiscogsNames(lambda: self.plugin_loader().get_profile_dir(),
+                                          lambda: self.plugin_loader().get_setting("playback_screen_discogs_token", ""))
+        self.names_pending = False  # the names in the description below came in from Discogs: shown again with them
         self.album_pending = False  # a note about the playing album came in: the window below turns to it
         self.turned_off = False  # the listener turned the screen off ("playback_screen")
         self.pace_seconds: tuple = ()  # how long a page stays above and below, as last logged
@@ -1053,14 +1069,18 @@ class PlaybackScreen:
         if self.albums.arrived:
             arrived, self.albums.arrived = self.albums.arrived, ""
             self.album_pending = not first and arrived == album_key(album_facts())
+        if self.names.arrived:
+            arrived, self.names.arrived = self.names.arrived, ""
+            shown = self.lower.pages[self.lower.index] if self.lower.pages and self.lower.controls else None
+            self.names_pending = bool(shown) and not first and page_about(shown) == arrived
         upper_due = first or new_song or (now - self.upper.shown_ts >= upper_seconds
                                           and now - self.lower.shown_ts >= QUIET_SECONDS)
-        lower_due = (first or self.lower_restart or self.album_pending
+        lower_due = (first or self.lower_restart or self.album_pending or self.names_pending
                      or now - self.lower.shown_ts >= lower_seconds + self.lower.extra
                      or (not self.lower.controls and now - self.lower.shown_ts >= QUIET_SECONDS))
         if not upper_due and not lower_due:
             return
-        upper, lower = build_pages(plugin, now, self.context, self.albums, lower_seconds)
+        upper, lower = build_pages(plugin, now, self.context, self.albums, lower_seconds, self.names)
         if not upper:
             if self.controls:
                 self.hide("neither a station nor a mix plays")
@@ -1082,11 +1102,16 @@ class PlaybackScreen:
             self.lower_restart = False
             album_at = next((at for at, item in enumerate(lower) if item["kind"] == "album"), -1)
             arrived, self.album_pending = self.album_pending and album_at >= 0, False
+            named = self.names_pending and self.lower.kind in [page_key(item) for item in lower]
+            self.names_pending = False
             why = "a new artist" if restart else ""
             if first or restart:
                 index = 0
             elif arrived:  # the note about the album that plays came in from the web: shown at once
                 index, why = album_at, "the album's note came in from the web"
+            elif named:  # the same page again, with the names Discogs gave for its numbers
+                index = [page_key(item) for item in lower].index(self.lower.kind)
+                why = "its names came in from Discogs"
             elif now - self.lower.shown_ts < lower_seconds + self.lower.extra and self.lower.controls:
                 return  # a new song, but nothing of it to show below: the page stays its time
             else:

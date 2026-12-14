@@ -10,6 +10,7 @@ from unittest import mock
 import fake_kodi
 from fake_kodi import kodi
 from support import SourceTestCase, load_addon_module, main, service
+from test_discogs import FakeDiscogs, answers_for
 
 playback_screen = load_addon_module("playback_screen")
 REAL_MIX_ASSIST_ASK = main.mix_assist_ask
@@ -21,6 +22,9 @@ NOTES = {"notes": [{"kind": "background", "headline": "Born in Basildon", "text"
                    {"kind": "era", "headline": "The mid-eighties", "text": "Cold war, warm synths."},
                    {"kind": "scene", "headline": "Mute Records", "text": "Daniel Miller's label."}]}
 NOT_FOUND = {"found": False, "text": "", "sources": []}
+DISCOGS_BIO = ("Electronic duo of [a=Vince Clarke (2)] and [a1458], on [l7801] since 1985. [b]Members:[/b] both.\n"
+               "See [url=https://www.discogs.com/artist/1]Discogs[/url].")
+DISCOGS_NAMES = {"a1458": "Andy Bell", "l7801": "Mute"}
 ALBUM_NOTE = {"found": True, "text": "Recorded in Berlin in 1976 with Conny Plank. Their third album.",
               "sources": ["Wikipedia", "Discogs"]}
 
@@ -45,6 +49,10 @@ class ScreenCase(SourceTestCase):
         patcher = mock.patch.object(main, "mix_assist_ask", lambda: self.fake_ask)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.discogs = FakeDiscogs(answers_for(DISCOGS_NAMES))  # never the real Discogs
+        patcher = mock.patch.object(playback_screen.discogs, "urlopen", self.discogs)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.screen = playback_screen.PlaybackScreen(service.load_plugin_module)
         playback_screen.RATINGS.clear()
 
@@ -64,7 +72,7 @@ class ScreenCase(SourceTestCase):
     def tick(self, seconds=1):
         self.clock.advance(seconds)
         self.screen.tick()
-        for thread in (self.screen.context.thread, self.screen.albums.thread):
+        for thread in (self.screen.context.thread, self.screen.albums.thread, self.screen.names.thread):
             if thread:
                 thread.join(5)
 
@@ -742,6 +750,52 @@ class TurnTest(ScreenCase):
         old_tint = self.screen.upper.content[0]
         self.tick(UPPER)
         self.assertEqual(self.leaving(), [old_tint])
+
+
+class DiscogsTextTest(ScreenCase):
+    """Discogs's markup in a description from Kodi's library: readable at once, the names behind its numbers shown as
+    soon as Discogs gave them."""
+
+    def body(self):
+        return self.window_texts("lower")[2]
+
+    def test_readable_at_once_and_again_with_the_names(self):
+        kodi.settings["log_screen"] = "true"
+        kodi.info_labels["MusicPlayer.Property(Artist_Description)"] = DISCOGS_BIO
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.kicker("lower"), "[B]THE ARTIST[/B]")
+        self.assertEqual(self.body(), "Electronic duo of Vince Clarke and, on since 1985. Members: both.\n"
+                                      "See Discogs.")
+        self.assertEqual([path for path, _agent in self.discogs.asked], ["artists/1458", "labels/7801"])
+        self.tick(playback_screen.QUIET_SECONDS)  # the names came in: the same page again, with them
+        self.assertEqual(self.body(), "Electronic duo of Vince Clarke and Andy Bell, on Mute since 1985. Members: "
+                                      "both.\nSee Discogs.")
+        self.assertIn("its names came in from Discogs", kodi.log_text())
+        shown = self.screen.lower.shown_ts
+        self.tick(playback_screen.QUIET_SECONDS)
+        self.assertEqual(self.screen.lower.shown_ts, shown)  # once
+        self.assertEqual(len(self.discogs.asked), 2)
+
+    def test_not_looked_up_when_the_listener_says_so(self):
+        kodi.settings["playback_screen_discogs"] = "false"
+        kodi.info_labels["MusicPlayer.Property(Artist_Description)"] = DISCOGS_BIO
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        self.assertEqual(self.body(), "Electronic duo of Vince Clarke and, on since 1985. Members: both.\n"
+                                      "See Discogs.")
+        self.assertEqual(self.discogs.asked, [])
+
+    def test_the_albums_description_too(self):
+        kodi.info_labels["MusicPlayer.Property(Album_Description)"] = "Released on [l7801].[3]"
+        self.start_station()
+        kodi.window_id = VIS
+        self.tick()
+        pages = playback_screen.library_pages(seconds=LOWER, names=lambda text, about: self.screen.names.readable(
+            text, about))
+        self.assertEqual([item["body"] for item in pages if item["kind"] == "album"], ["Released on Mute."])
 
 
 class ScreenLogTest(ScreenCase):
