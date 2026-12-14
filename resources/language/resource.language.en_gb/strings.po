@@ -731,3 +731,19 @@ msgstr ""
 msgctxt "#30981"
 msgid "Breathing edge"
 msgstr ""
+
+msgctxt "#30982"
+msgid "Look up names in descriptions on Discogs"
+msgstr ""
+
+msgctxt "#30983"
+msgid "Many descriptions in Kodi's library come from Discogs and name artists, labels and albums only by Discogs's numbers, e.g. \"[a251429]\". With this on, the screen asks Discogs for those names (only the numbers are sent), once each, and keeps them. With it off, such names are left out. Either way the rest of Discogs's markup is removed."
+msgstr ""
+
+msgctxt "#30984"
+msgid "Discogs personal access token"
+msgstr ""
+
+msgctxt "#30985"
+msgid "Discogs answers look-ups only with a personal access token. With a free Discogs account: discogs.com > Settings > Developers > \"Generate new token\", and enter it here. It goes only to Discogs, with each look-up."
+msgstr ""
